@@ -1,0 +1,17 @@
+@startuml
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Context.puml
+title LevelUp — Nível 1: Contexto (AF, Estudo de Caso 1)
+
+Person(aluno, "Aluno (colaborador)", "Cadastra-se, matricula-se, conclui cursos, avalia e pede treinamento.")
+Person(admin, "Administrador", "Lista alunos e opera o serviço de ML.")
+
+System(levelup, "LevelUp", "Plataforma de aprendizagem gamificada com recomendação de cursos por Machine Learning.")
+
+System_Ext(gemini, "Gemini (Google GenAI)", "LLM externa, chamada so pelo servico de IA (Spring AI)")
+
+Rel(aluno, levelup, "Usa", "Navegador")
+Rel(admin, levelup, "Administra", "Navegador")
+Rel(levelup, aluno, "Recomenda cursos, orienta estudos, concede recompensas, mostra ranking e treinamentos")
+Rel(levelup, gemini, "Gera orientacao e responde ao assistente", "HTTPS / Spring AI")
+
+@enduml

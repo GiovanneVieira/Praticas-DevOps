@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.env
+# Estado de execução (modelo, SQLite); o dataset fica versionado.
+*.joblib
+*.db
+*.db-*
+*.tmp
+# requirements.txt e gerado de uv.lock (uv export); mantido para ferramentas/pip.

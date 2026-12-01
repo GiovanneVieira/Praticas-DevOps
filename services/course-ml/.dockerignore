@@ -1,0 +1,16 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+tests/
+.git/
+.env
+README.md
+# Estado de execução não entra na imagem: só o dataset.
+data/*
+!data/Online_Courses.csv
+!data/documentos/
+*.db
+*.db-*
+*.joblib
+*.tmp

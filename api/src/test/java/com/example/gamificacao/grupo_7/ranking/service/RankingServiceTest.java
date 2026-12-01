@@ -44,7 +44,7 @@ public class RankingServiceTest {
     }
 
     private CursoConcluidoEvent evento(UUID alunoId, int moedas, int cursosConcluidos){
-        return new CursoConcluidoEvent(alunoId, "Aluno " + alunoId, moedas, cursosConcluidos, null);
+        return new CursoConcluidoEvent(alunoId, "Aluno " + alunoId, moedas, cursosConcluidos, null, 1L);
     }
 
     /**

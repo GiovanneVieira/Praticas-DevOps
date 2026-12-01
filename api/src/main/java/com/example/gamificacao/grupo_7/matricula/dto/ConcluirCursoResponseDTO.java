@@ -12,10 +12,11 @@ import java.util.UUID;
  * o que foi concedido NESTA operacao: upgradePremium distingue o upgrade do
  * 12o curso (BDD2) da recompensa recorrente a cada 12 concluidos (TDD5), e
  * moedasRecebidas e a quantidade creditada agora (nao o saldo).
+ * O campo do curso chama-se titulo, como nas matriculas (Desafio 2).
  */
 public record ConcluirCursoResponseDTO(
         UUID matriculaId,
-        String nomeCurso,
+        String titulo,
         CursoStatus status,
         Plano plano,
         Integer moedas,

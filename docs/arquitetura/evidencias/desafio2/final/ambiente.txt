@@ -1,0 +1,10 @@
+date: 2026-11-30T15:55:36-03:00
+harness: docker-compose profile loadtest (projeto pratica5-loadtest) — suite unica (dashboard estavel :5665)
+arquitetura: modulith + virtual threads + pool 50 (declarados no application.properties da API); recomendacoes pelo course-ml (FastAPI)
+course-ml: healthy scikit-learn 1.9.1 fastapi 0.165.0
+verificacao-vt: virtual-threads: ATIVAS (executor classico http-nio-exec ausente; VirtualThread-unparker presente; jvm pid 71)
+executor: ramping-arrival-rate (taxas-alvo: login 333 | dashboard 5000 | ranking 10000 | write-flow 300 | alunos-page 10000) + constant-vus 300 (recomendacoes); auth: JWT Bearer
+uname: Linux 7.0.0-44-generic x86_64 GNU/Linux / cpus: 12 / mem: 
+k6: k6 v2.4.0 (commit/dd9395906d, go1.27.3, linux/amd64)
+postgres: PostgreSQL 16.15 on x86_64-pc-linux-musl, compiled by gcc (Alpine 15.2.0) 15.2.0, 64-bit
+jdk-api: openjdk version "21.0.3" 2024-04-16 LTS

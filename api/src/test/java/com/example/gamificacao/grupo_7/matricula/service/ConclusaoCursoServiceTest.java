@@ -7,7 +7,7 @@ import com.example.gamificacao.grupo_7.matricula.dto.MatriculaResponseDTO;
 import com.example.gamificacao.grupo_7.matricula.repository.MatriculaRepository;
 import com.example.gamificacao.grupo_7.matricula.mapper.MatriculaMapper;
 import com.example.gamificacao.grupo_7.matricula.model.Matricula;
-import com.example.gamificacao.grupo_7.matricula.model.Curso;
+import com.example.gamificacao.grupo_7.catalogo.Curso;
 import com.example.gamificacao.grupo_7.matricula.dto.ConcluirCursoRequestDTO;
 import com.example.gamificacao.grupo_7.voucher.VoucherResponseDTO;
 import com.example.gamificacao.grupo_7.shared.CursoStatus;
@@ -85,16 +85,12 @@ public class ConclusaoCursoServiceTest {
     }
 
     private Matricula buildMatriculaAtiva(Aluno aluno){
-        var curso = Curso.builder()
-                .id(UUID.randomUUID())
-                .name("Curso Teste")
-                .status(CursoStatus.INICIADO)
-                .notaFinal(0.0)
-                .build();
+        var curso = Curso.builder().id(1L).titulo("Curso Teste").build();
         return Matricula.builder()
                 .id(MATRICULA_ID)
                 .aluno(aluno)
                 .curso(curso)
+                .status(CursoStatus.INICIADO)
                 .build();
     }
 
@@ -110,9 +106,12 @@ public class ConclusaoCursoServiceTest {
                     var matricula = inv.getArgument(0, Matricula.class);
                     return new MatriculaResponseDTO(
                             matricula.getId(),
-                            matricula.getCurso().getName(),
-                            matricula.getCurso().getStatus(),
-                            matricula.getCurso().getNotaFinal()
+                            matricula.getCurso().getId(),
+                            matricula.getCurso().getTitulo(),
+                            "Categoria",
+                            matricula.getStatus(),
+                            matricula.getNotaFinal(),
+                            matricula.getAvaliacao()
                     );
                 });
     }
@@ -144,7 +143,7 @@ public class ConclusaoCursoServiceTest {
         when(this.recompensasService.liberarCursosBonus(aluno))
                 .thenReturn(new Recompensa(List.of(this.buildMatriculaAtiva(aluno)), null, 0));
 
-        var resposta = this.conclusaoCursoService.concluir(ALUNO_ID, MATRICULA_ID, new ConcluirCursoRequestDTO(8.0));
+        var resposta = this.conclusaoCursoService.concluir(ALUNO_ID, MATRICULA_ID, new ConcluirCursoRequestDTO(8.0, null));
 
         assertEquals(CursoStatus.CONCLUIDO, resposta.status());
         assertEquals(1, resposta.cursosLiberados().size());
@@ -176,7 +175,7 @@ public class ConclusaoCursoServiceTest {
         when(this.recompensasService.concederRecompensasPremium(aluno))
                 .thenReturn(new Recompensa(List.of(this.buildMatriculaAtiva(aluno)), voucher, 3));
 
-        var resposta = this.conclusaoCursoService.concluir(ALUNO_ID, MATRICULA_ID, new ConcluirCursoRequestDTO(8.0));
+        var resposta = this.conclusaoCursoService.concluir(ALUNO_ID, MATRICULA_ID, new ConcluirCursoRequestDTO(8.0, null));
 
         assertEquals(CursoStatus.CONCLUIDO, resposta.status());
         assertEquals(1, resposta.cursosLiberados().size());
@@ -198,7 +197,7 @@ public class ConclusaoCursoServiceTest {
         when(this.politicaProgressao.avaliar(any(CursoStatus.class), any(Plano.class), anyLong()))
                 .thenReturn(ResultadoProgressao.REPROVADO_SEM_PROGRESSO);
 
-        var resposta = this.conclusaoCursoService.concluir(ALUNO_ID, MATRICULA_ID, new ConcluirCursoRequestDTO(7.0));
+        var resposta = this.conclusaoCursoService.concluir(ALUNO_ID, MATRICULA_ID, new ConcluirCursoRequestDTO(7.0, null));
 
         assertEquals(CursoStatus.REPROVADO, resposta.status());
         assertEquals(Plano.BASICO, resposta.plano());
@@ -218,7 +217,7 @@ public class ConclusaoCursoServiceTest {
         when(this.politicaProgressao.avaliar(any(CursoStatus.class), any(Plano.class), anyLong()))
                 .thenReturn(ResultadoProgressao.SEM_RECOMPENSA);
 
-        var resposta = this.conclusaoCursoService.concluir(ALUNO_ID, MATRICULA_ID, new ConcluirCursoRequestDTO(9.0));
+        var resposta = this.conclusaoCursoService.concluir(ALUNO_ID, MATRICULA_ID, new ConcluirCursoRequestDTO(9.0, null));
 
         assertEquals(CursoStatus.CONCLUIDO, resposta.status());
         assertEquals(Plano.PREMIUM, resposta.plano());
@@ -260,7 +259,7 @@ public class ConclusaoCursoServiceTest {
                     return new Recompensa(List.of(), voucher, 3);
                 });
 
-        var resposta = this.conclusaoCursoService.concluir(ALUNO_ID, MATRICULA_ID, new ConcluirCursoRequestDTO(9.0));
+        var resposta = this.conclusaoCursoService.concluir(ALUNO_ID, MATRICULA_ID, new ConcluirCursoRequestDTO(9.0, null));
 
         assertEquals(CursoStatus.CONCLUIDO, resposta.status());
         assertEquals(Plano.PREMIUM, resposta.plano());
@@ -275,12 +274,28 @@ public class ConclusaoCursoServiceTest {
         verify(this.recompensasService, never()).liberarCursosBonus(any());
     }
 
+    /** Desafio 2: a avaliacao de 1 a 5 fica na matricula e vira sinal para o recomendador. */
+    @Test
+    void avaliacaoInformadaDeveFicarNaMatriculaEPublicarEvento(){
+        var aluno = this.buildAlunoBasico();
+        var matricula = this.buildMatriculaAtiva(aluno);
+        this.stubBuscas(aluno, matricula);
+        when(this.politicaProgressao.avaliar(any(CursoStatus.class), any(Plano.class), anyLong()))
+                .thenReturn(ResultadoProgressao.SEM_RECOMPENSA);
+
+        this.conclusaoCursoService.concluir(ALUNO_ID, MATRICULA_ID, new ConcluirCursoRequestDTO(9.0, 4));
+
+        assertEquals(4, matricula.getAvaliacao());
+        verify(this.eventPublisher).publishEvent(new com.example.gamificacao.grupo_7.matricula.AvaliacaoRegistradaEvent(ALUNO_ID, 1L, 4));
+        verify(this.eventPublisher).publishEvent(any(com.example.gamificacao.grupo_7.matricula.CursoConcluidoEvent.class));
+    }
+
     @Test
     void deveLancarExcecaoQuandoAlunoNaoExiste(){
         when(this.alunoRepository.findById(ALUNO_ID)).thenReturn(Optional.empty());
 
         assertThrows(AlunoNotFoundException.class,
-                () -> this.conclusaoCursoService.concluir(ALUNO_ID, MATRICULA_ID, new ConcluirCursoRequestDTO(8.0)));
+                () -> this.conclusaoCursoService.concluir(ALUNO_ID, MATRICULA_ID, new ConcluirCursoRequestDTO(8.0, null)));
     }
 
     @Test
@@ -290,19 +305,19 @@ public class ConclusaoCursoServiceTest {
         when(this.matriculaRepository.findByIdAndAlunoId(MATRICULA_ID, ALUNO_ID)).thenReturn(Optional.empty());
 
         assertThrows(MatriculaNotFoundException.class,
-                () -> this.conclusaoCursoService.concluir(ALUNO_ID, MATRICULA_ID, new ConcluirCursoRequestDTO(8.0)));
+                () -> this.conclusaoCursoService.concluir(ALUNO_ID, MATRICULA_ID, new ConcluirCursoRequestDTO(8.0, null)));
     }
 
     @Test
     void deveLancarExcecaoQuandoCursoJaFoiConcluido(){
         var aluno = this.buildAlunoBasico();
         var matricula = this.buildMatriculaAtiva(aluno);
-        matricula.getCurso().setStatus(CursoStatus.CONCLUIDO);
+        matricula.setStatus(CursoStatus.CONCLUIDO);
         when(this.alunoRepository.findById(ALUNO_ID)).thenReturn(Optional.of(aluno));
         when(this.matriculaRepository.findByIdAndAlunoId(MATRICULA_ID, ALUNO_ID)).thenReturn(Optional.of(matricula));
 
         assertThrows(CursoJaConcluidoException.class,
-                () -> this.conclusaoCursoService.concluir(ALUNO_ID, MATRICULA_ID, new ConcluirCursoRequestDTO(8.0)));
+                () -> this.conclusaoCursoService.concluir(ALUNO_ID, MATRICULA_ID, new ConcluirCursoRequestDTO(8.0, null)));
         assertEquals(5, aluno.getCursosConcluidos(), "Curso ja concluido nao deve alterar o progresso");
         verifyNoInteractions(this.politicaProgressao, this.recompensasService);
     }
@@ -325,7 +340,7 @@ public class ConclusaoCursoServiceTest {
                 .thenReturn(ResultadoProgressao.CURSO_BONUS_BASICO);
         when(this.recompensasService.liberarCursosBonus(aluno)).thenReturn(Recompensa.vazia());
 
-        this.conclusaoCursoService.concluir(ALUNO_ID, MATRICULA_ID, new ConcluirCursoRequestDTO(8.0));
+        this.conclusaoCursoService.concluir(ALUNO_ID, MATRICULA_ID, new ConcluirCursoRequestDTO(8.0, null));
 
         verify(this.politicaProgressao).avaliar(CursoStatus.CONCLUIDO, Plano.BASICO, 5L);
         assertEquals(6, aluno.getCursosConcluidos(), "Conclusao com nota superior a 7,0 deve incrementar o progresso");
@@ -347,7 +362,7 @@ public class ConclusaoCursoServiceTest {
         when(this.politicaProgressao.avaliar(any(CursoStatus.class), any(Plano.class), anyLong()))
                 .thenReturn(ResultadoProgressao.REPROVADO_SEM_PROGRESSO);
 
-        this.conclusaoCursoService.concluir(ALUNO_ID, MATRICULA_ID, new ConcluirCursoRequestDTO(5.0));
+        this.conclusaoCursoService.concluir(ALUNO_ID, MATRICULA_ID, new ConcluirCursoRequestDTO(5.0, null));
 
         assertEquals(5, aluno.getCursosConcluidos(), "Reprovacao nao deve incrementar o progresso");
         verify(this.alunoRepository, never()).save(aluno);

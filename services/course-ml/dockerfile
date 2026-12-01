@@ -1,0 +1,27 @@
+# syntax=docker/dockerfile:1
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    ML_DATA_DIR=/data
+
+WORKDIR /app
+
+# requirements.txt e gerado de uv.lock (uv export --format requirements.txt):
+# as mesmas versoes fixadas do desenvolvimento, instaladas com pip.
+COPY requirements.txt ./
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY pyproject.toml ./
+COPY app ./app
+COPY data ./data
+
+RUN useradd --create-home --uid 10001 appuser \
+    && mkdir -p /data \
+    && chown appuser:appuser /data
+USER appuser
+
+EXPOSE 8000
+# --root-path: prefixo sob o qual o gateway expõe o serviço (ML_ROOT_PATH, ex. /api/ml),
+# para o Swagger/OpenAPI publicarem os caminhos corretos quando acessados pela borda.
+CMD ["sh", "-c", "uvicorn app.main:app --host 0.0.0.0 --port 8000 --root-path ${ML_ROOT_PATH:-}"]

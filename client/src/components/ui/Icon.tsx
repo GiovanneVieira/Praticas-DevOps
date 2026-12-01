@@ -14,6 +14,9 @@ const PATHS = {
   close: 'M6 6l12 12M18 6 6 18',
   alert: 'M12 4 2.8 20h18.4L12 4Zm0 5.5v4m0 3.1v.01',
   trophy: 'M8 21h8M12 17v4M7 4h10v4a5 5 0 0 1-10 0V4ZM7 6H4a3 3 0 0 0 3 4M17 6h3a3 3 0 0 1-3 4',
+  star: 'm12 3 2.7 5.6 6.1.8-4.5 4.3 1.1 6.1-5.4-2.9-5.4 2.9 1.1-6.1L3.2 9.4l6.1-.8L12 3Z',
+  clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-13v5l3 2',
+  search: 'M10.5 18a7.5 7.5 0 1 0 0-15 7.5 7.5 0 0 0 0 15ZM21 21l-4.8-4.8',
 } as const
 
 export type IconName = keyof typeof PATHS

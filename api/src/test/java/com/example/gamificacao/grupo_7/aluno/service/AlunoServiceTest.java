@@ -36,6 +36,8 @@ public class AlunoServiceTest {
     AlunoMapper alunoMapper;
     @Mock
     PasswordEncoder passwordEncoder;
+    @Mock
+    com.example.gamificacao.grupo_7.shared.JwtIssuer jwtIssuer;
 
     @InjectMocks
     AlunoService alunoService;
@@ -64,12 +66,14 @@ public class AlunoServiceTest {
         );
 
         var entity = this.buildAlunoSalvo();
-        var responseEsperada = new AlunoResponseDTO(entity.getId(), "teste", entity.getRa().getRa(), Plano.BASICO, entity.getMoedas(), entity.getCursosConcluidos());
+        var responseEsperada = new AlunoResponseDTO(entity.getId(), "teste", entity.getRa().getRa(), Plano.BASICO, entity.getMoedas(), entity.getCursosConcluidos(), null, com.example.gamificacao.grupo_7.shared.Papel.ALUNO);
 
         when(this.alunoRepository.existsByEmail("email@teste.com")).thenReturn(false);
         when(this.alunoMapper.toEntity(request)).thenReturn(entity);
         when(this.alunoRepository.save(entity)).thenReturn(entity);
         when(this.alunoMapper.toResponseDTO(entity)).thenReturn(responseEsperada);
+        lenient().when(this.jwtIssuer.emitir(any(), any(), any())).thenReturn("jwt");
+        lenient().when(this.jwtIssuer.emitir(any(), any(), any())).thenReturn("jwt");
 
         var alunoCriado = this.alunoService.criaAluno(request);
 
@@ -95,10 +99,11 @@ public class AlunoServiceTest {
     @Test
     void deveBuscarAlunoPorId(){
         var aluno = this.buildAlunoSalvo();
-        var responseEsperada = new AlunoResponseDTO(aluno.getId(), "teste", aluno.getRa().getRa(), Plano.BASICO, aluno.getMoedas(), aluno.getCursosConcluidos());
+        var responseEsperada = new AlunoResponseDTO(aluno.getId(), "teste", aluno.getRa().getRa(), Plano.BASICO, aluno.getMoedas(), aluno.getCursosConcluidos(), null, com.example.gamificacao.grupo_7.shared.Papel.ALUNO);
 
         when(this.alunoRepository.findById(aluno.getId())).thenReturn(Optional.of(aluno));
         when(this.alunoMapper.toResponseDTO(aluno)).thenReturn(responseEsperada);
+        lenient().when(this.jwtIssuer.emitir(any(), any(), any())).thenReturn("jwt");
 
         var encontrado = this.alunoService.getAlunoById(aluno.getId());
 
@@ -118,10 +123,11 @@ public class AlunoServiceTest {
     @Test
     void deveBuscarAlunoPorRA(){
         var aluno = this.buildAlunoSalvo();
-        var responseEsperada = new AlunoResponseDTO(aluno.getId(), "teste", aluno.getRa().getRa(), Plano.BASICO, aluno.getMoedas(), aluno.getCursosConcluidos());
+        var responseEsperada = new AlunoResponseDTO(aluno.getId(), "teste", aluno.getRa().getRa(), Plano.BASICO, aluno.getMoedas(), aluno.getCursosConcluidos(), null, com.example.gamificacao.grupo_7.shared.Papel.ALUNO);
 
         when(this.alunoRepository.findByRa(aluno.getRa())).thenReturn(Optional.of(aluno));
         when(this.alunoMapper.toResponseDTO(aluno)).thenReturn(responseEsperada);
+        lenient().when(this.jwtIssuer.emitir(any(), any(), any())).thenReturn("jwt");
 
         var encontrado = this.alunoService.getAlunoByRA(aluno.getRa().getRa());
 
@@ -150,14 +156,16 @@ public class AlunoServiceTest {
                 .id(UUID.randomUUID()).name("Segundo").email("b@t.com")
                 .password("x").ra(new RA("2026002")).plano(Plano.BASICO)
                 .moedas(0).cursosConcluidos(0).build();
-        var dto1 = new AlunoResponseDTO(aluno1.getId(), "teste", aluno1.getRa().getRa(), Plano.BASICO, aluno1.getMoedas(), aluno1.getCursosConcluidos());
-        var dto2 = new AlunoResponseDTO(aluno2.getId(), "Segundo", aluno2.getRa().getRa(), Plano.BASICO, aluno2.getMoedas(), aluno2.getCursosConcluidos());
+        var dto1 = new AlunoResponseDTO(aluno1.getId(), "teste", aluno1.getRa().getRa(), Plano.BASICO, aluno1.getMoedas(), aluno1.getCursosConcluidos(), null, com.example.gamificacao.grupo_7.shared.Papel.ALUNO);
+        var dto2 = new AlunoResponseDTO(aluno2.getId(), "Segundo", aluno2.getRa().getRa(), Plano.BASICO, aluno2.getMoedas(), aluno2.getCursosConcluidos(), null, com.example.gamificacao.grupo_7.shared.Papel.ALUNO);
         var paginaDoRepo = new org.springframework.data.domain.PageImpl<>(
                 List.of(aluno1, aluno2), org.springframework.data.domain.PageRequest.of(1, 2), 7);
 
         when(this.alunoRepository.findAll(org.springframework.data.domain.PageRequest.of(1, 2))).thenReturn(paginaDoRepo);
         when(this.alunoMapper.toResponseDTO(aluno1)).thenReturn(dto1);
+        lenient().when(this.jwtIssuer.emitir(any(), any(), any())).thenReturn("jwt");
         when(this.alunoMapper.toResponseDTO(aluno2)).thenReturn(dto2);
+        lenient().when(this.jwtIssuer.emitir(any(), any(), any())).thenReturn("jwt");
 
         var pagina = this.alunoService.getAlunos(1, 2);
 
@@ -179,11 +187,12 @@ public class AlunoServiceTest {
     @Test
     void deveFazerLoginComCredenciaisValidas(){
         var aluno = this.buildAlunoSalvo();
-        var responseEsperada = new AlunoResponseDTO(aluno.getId(), "teste", aluno.getRa().getRa(), Plano.BASICO, aluno.getMoedas(), aluno.getCursosConcluidos());
+        var responseEsperada = new AlunoResponseDTO(aluno.getId(), "teste", aluno.getRa().getRa(), Plano.BASICO, aluno.getMoedas(), aluno.getCursosConcluidos(), null, com.example.gamificacao.grupo_7.shared.Papel.ALUNO);
 
         when(this.alunoRepository.findByEmail("email@teste.com")).thenReturn(Optional.of(aluno));
         when(this.passwordEncoder.matches("123456", aluno.getPassword())).thenReturn(true);
         when(this.alunoMapper.toResponseDTO(aluno)).thenReturn(responseEsperada);
+        lenient().when(this.jwtIssuer.emitir(any(), any(), any())).thenReturn("jwt");
 
         var logado = this.alunoService.login(new LoginRequestDTO("email@teste.com", "123456"));
 

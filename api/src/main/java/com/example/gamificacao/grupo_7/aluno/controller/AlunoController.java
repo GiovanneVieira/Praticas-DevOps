@@ -9,6 +9,8 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
+import jakarta.servlet.http.HttpServletResponse;
+import com.example.gamificacao.grupo_7.shared.SessaoCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
 import org.springframework.web.bind.annotation.*;
@@ -22,14 +24,17 @@ import java.util.UUID;
 public class AlunoController {
 
     private final AlunoService alunoService;
+    private final SessaoCookie sessaoCookie;
 
     @PostMapping
     public ResponseEntity<AlunoResponseDTO> postAluno(
                                        @RequestBody
                                        @Valid
-                                       AlunoRequestDTO requestDTO
+                                       AlunoRequestDTO requestDTO,
+            HttpServletResponse response
     ){
         var aluno = this.alunoService.criaAluno(requestDTO);
+        SessaoCookie.escrever(response, this.sessaoCookie.criar(aluno.token()));
         return ResponseEntity.status(HttpStatus.CREATED).body(aluno);
     }
 

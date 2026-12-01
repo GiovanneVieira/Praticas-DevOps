@@ -1,5 +1,6 @@
 # ===== Backend (Java / Maven) =====
-api/target/
+# Saida de build de qualquer modulo Maven (api, services/gateway, services/ai).
+target/
 *.class
 hs_err_pid*
 replay_pid*
@@ -38,6 +39,10 @@ Thumbs.db
 # Os arquivos .env do projeto (.env.api e .env.client) sao versionados de
 # forma intencional: contem apenas configuracao local de Docker, sem dados
 # sensiveis - por isso nenhuma regra de ignore para .env existe aqui.
+# Excecao: o .env da RAIZ guarda segredos compartilhados (JWT_SECRET, senhas,
+# GEMINI_API_KEY) e fica fora do repositorio. O modelo e o .env.example.
+
+.env
 
 # k6: resultado.json e a saida BRUTA de pontos de metrica (GBs por rodada,
 # bloqueada pelo GitHub >100MB). Os artefatos analiticos (resumo.json,

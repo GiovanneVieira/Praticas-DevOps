@@ -3,7 +3,6 @@ package com.example.gamificacao.grupo_7;
 import com.example.gamificacao.grupo_7.aluno.dto.AlunoRequestDTO;
 import com.example.gamificacao.grupo_7.aluno.dto.AlunoResponseDTO;
 import com.example.gamificacao.grupo_7.matricula.dto.ConcluirCursoRequestDTO;
-import com.example.gamificacao.grupo_7.matricula.dto.MatriculaRequestDTO;
 import com.example.gamificacao.grupo_7.matricula.dto.MatriculaResponseDTO;
 import com.example.gamificacao.grupo_7.ranking.dto.RankingResponseDTO;
 import com.example.gamificacao.grupo_7.shared.CursoStatus;
@@ -39,9 +38,10 @@ public class RankingFlowIntegrationTest extends AbstractIntegrationTest {
 
     @BeforeEach
     void setUp(){
-        this.client = RestClient.builder()
-                .baseUrl("http://localhost:" + this.port)
-                .build();
+        AutenticacaoDeTeste.limpa();
+        this.client = AutenticacaoDeTeste.cliente("http://localhost:" + this.port).build();
+        // A consulta ao ranking exige sessao: todo teste comeca com um aluno autenticado.
+        this.criaAluno("ranking.sessao@" + System.nanoTime() + ".teste.com");
     }
 
     private UUID criaAluno(String email){
@@ -50,16 +50,13 @@ public class RankingFlowIntegrationTest extends AbstractIntegrationTest {
                 .body(new AlunoRequestDTO("Aluno " + email, email, "123456"))
                 .retrieve()
                 .toEntity(AlunoResponseDTO.class);
+        AutenticacaoDeTeste.registra(resposta.getBody());
         assertEquals(HttpStatus.CREATED, resposta.getStatusCode());
         return resposta.getBody().id();
     }
 
-    private UUID matricula(UUID alunoId, String nomeCurso){
-        var resposta = this.client.post()
-                .uri("/alunos/" + alunoId + "/matriculas")
-                .body(new MatriculaRequestDTO(nomeCurso))
-                .retrieve()
-                .toEntity(MatriculaResponseDTO.class);
+    private UUID matricula(UUID alunoId){
+var resposta = AutenticacaoDeTeste.matricular(this.client, alunoId);
         assertEquals(HttpStatus.CREATED, resposta.getStatusCode());
         return resposta.getBody().id();
     }
@@ -67,7 +64,7 @@ public class RankingFlowIntegrationTest extends AbstractIntegrationTest {
     private void conclui(UUID alunoId, UUID matriculaId, double notaFinal){
         var resposta = this.client.patch()
                 .uri("/alunos/" + alunoId + "/matriculas/" + matriculaId + "/conclusao")
-                .body(new ConcluirCursoRequestDTO(notaFinal))
+                .body(new ConcluirCursoRequestDTO(notaFinal, null))
                 .retrieve()
                 .toEntity(Object.class);
         assertEquals(HttpStatus.OK, resposta.getStatusCode());
@@ -178,7 +175,7 @@ public class RankingFlowIntegrationTest extends AbstractIntegrationTest {
     }
 
     private void levarAteProgresso(UUID alunoId, int progressoAlvo){
-        this.matricula(alunoId, "Curso Semente");
+        this.matricula(alunoId);
         this.conclui(alunoId, this.primeiraMatriculaIniciada(alunoId), 9.0);
         for (int progresso = 2; progresso <= progressoAlvo; progresso++){
             this.conclui(alunoId, this.primeiraMatriculaIniciada(alunoId), 9.0);

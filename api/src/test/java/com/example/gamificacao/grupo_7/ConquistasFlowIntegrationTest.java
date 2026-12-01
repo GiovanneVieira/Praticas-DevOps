@@ -4,7 +4,6 @@ import com.example.gamificacao.grupo_7.aluno.dto.AlunoRequestDTO;
 import com.example.gamificacao.grupo_7.aluno.dto.AlunoResponseDTO;
 import com.example.gamificacao.grupo_7.conquistas.dto.ConquistaResponseDTO;
 import com.example.gamificacao.grupo_7.matricula.dto.ConcluirCursoRequestDTO;
-import com.example.gamificacao.grupo_7.matricula.dto.MatriculaRequestDTO;
 import com.example.gamificacao.grupo_7.matricula.dto.MatriculaResponseDTO;
 import com.example.gamificacao.grupo_7.shared.CursoStatus;
 import org.junit.jupiter.api.BeforeEach;
@@ -35,9 +34,8 @@ public class ConquistasFlowIntegrationTest extends AbstractIntegrationTest {
 
     @BeforeEach
     void setUp(){
-        this.client = RestClient.builder()
-                .baseUrl("http://localhost:" + this.port)
-                .build();
+        AutenticacaoDeTeste.limpa();
+        this.client = AutenticacaoDeTeste.cliente("http://localhost:" + this.port).build();
     }
 
     private UUID criaAluno(String email){
@@ -46,6 +44,7 @@ public class ConquistasFlowIntegrationTest extends AbstractIntegrationTest {
                 .body(new AlunoRequestDTO("Aluno " + email, email, "123456"))
                 .retrieve()
                 .toEntity(AlunoResponseDTO.class);
+        AutenticacaoDeTeste.registra(resposta.getBody());
         assertEquals(HttpStatus.CREATED, resposta.getStatusCode());
         return resposta.getBody().id();
     }
@@ -65,18 +64,14 @@ public class ConquistasFlowIntegrationTest extends AbstractIntegrationTest {
     private void concluirProximoCurso(UUID alunoId, double notaFinal){
         var resposta = this.client.patch()
                 .uri("/alunos/" + alunoId + "/matriculas/" + this.primeiraMatriculaIniciada(alunoId) + "/conclusao")
-                .body(new ConcluirCursoRequestDTO(notaFinal))
+                .body(new ConcluirCursoRequestDTO(notaFinal, null))
                 .retrieve()
                 .toEntity(Object.class);
         assertEquals(HttpStatus.OK, resposta.getStatusCode());
     }
 
-    private void semearMatricula(UUID alunoId, String nomeCurso){
-        var resposta = this.client.post()
-                .uri("/alunos/" + alunoId + "/matriculas")
-                .body(new MatriculaRequestDTO(nomeCurso))
-                .retrieve()
-                .toEntity(MatriculaResponseDTO.class);
+    private void semearMatricula(UUID alunoId){
+var resposta = AutenticacaoDeTeste.matricular(this.client, alunoId);
         assertEquals(HttpStatus.CREATED, resposta.getStatusCode());
     }
 
@@ -89,7 +84,7 @@ public class ConquistasFlowIntegrationTest extends AbstractIntegrationTest {
     }
 
     private void levarAteProgresso(UUID alunoId, int progressoAlvo){
-        this.semearMatricula(alunoId, "Curso Semente");
+        this.semearMatricula(alunoId);
         this.concluirProximoCurso(alunoId, 9.0);
         for (int progresso = 2; progresso <= progressoAlvo; progresso++){
             this.concluirProximoCurso(alunoId, 9.0);
@@ -168,14 +163,16 @@ public class ConquistasFlowIntegrationTest extends AbstractIntegrationTest {
     }
 
     /**
-     * RF02 - cenario de aceitacao: aluno inexistente recebe 404.
+     * Desafio 2 (RNF03): conquistas de outro aluno nao sao acessiveis. Um id
+     * inexistente responde 403 (e nao 404) para nao revelar se o aluno existe.
      */
     @Test
-    void conquistasDeveRetornar404ParaAlunoInexistente(){
+    void conquistasDeOutroAlunoDeveRetornar403(){
+        this.criaAluno("dono.conquistas@teste.com");
         var excecao = assertThrows(
                 org.springframework.web.client.RestClientResponseException.class,
                 () -> this.conquistas(UUID.randomUUID()));
-        assertEquals(HttpStatus.NOT_FOUND, excecao.getStatusCode());
+        assertEquals(HttpStatus.FORBIDDEN, excecao.getStatusCode());
     }
 
     private ConquistaResponseDTO busca(List<ConquistaResponseDTO> conquistas, String id){

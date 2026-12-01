@@ -18,6 +18,12 @@ public record AlunoResponseDTO (
         String ra,
         Plano plano,
         Integer moedas,
-        Integer cursosConcluidos
+        Integer cursosConcluidos,
+        String token,
+        com.example.gamificacao.grupo_7.shared.Papel papel
 ){
+
+    public AlunoResponseDTO comToken(String token){
+        return new AlunoResponseDTO(this.id, this.name, this.ra, this.plano, this.moedas, this.cursosConcluidos, token, this.papel);
+    }
 }

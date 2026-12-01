@@ -1,7 +1,9 @@
-import { useCallback, useState, type FormEvent } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useAuth } from '../../context/AuthContext'
 import { useConquistas } from '../../hooks/useConquistas'
 import { useMatriculas } from '../../hooks/useMatriculas'
+import { useRecomendacoes } from '../../hooks/useRecomendacoes'
+import { useTreinamentos } from '../../hooks/useTreinamentos'
 import { useRanking } from '../../hooks/useRanking'
 import { useVouchers } from '../../hooks/useVouchers'
 import { ConfirmModal } from '../ui/ConfirmModal'
@@ -11,6 +13,9 @@ import { ConquistasGrid } from './ConquistasGrid'
 import { CoursesPanel } from './CoursesPanel'
 import { ProfilePanel } from './ProfilePanel'
 import { RankingList } from './RankingList'
+import { RecomendacoesPanel } from './RecomendacoesPanel'
+import { TreinamentosPanel } from './TreinamentosPanel'
+import { AssistentePanel } from './AssistentePanel'
 import { VoucherPanel } from './VoucherPanel'
 
 /**
@@ -20,7 +25,7 @@ import { VoucherPanel } from './VoucherPanel'
  * conjunto apos acoes que mudam dados da API (ex.: conclusao desbloqueia
  * conquista, credita moedas e pode emitir voucher).
  */
-export function Dashboard({ onRegistrar, onEntrar, onSair }: { onRegistrar: () => void, onEntrar: () => void, onSair: () => void }) {
+export function Dashboard({ onRegistrar, onEntrar, onSair, onAbrirCatalogo }: { onRegistrar: () => void, onEntrar: () => void, onSair: () => void, onAbrirCatalogo: () => void }) {
   const { aluno, carregando, recarregar } = useAuth()
   const [versaoDados, setVersaoDados] = useState(0)
 
@@ -34,6 +39,10 @@ export function Dashboard({ onRegistrar, onEntrar, onSair }: { onRegistrar: () =
   const vouchers = useVouchers(alunoId, versaoDados)
   const conquistas = useConquistas(alunoId, versaoDados)
   const ranking = useRanking()
+  const recomendacoes = useRecomendacoes(alunoId, versaoDados)
+  // ao terminar um treinamento o recomendador pode ter mudado: dados reconsultados
+  const treinamentos = useTreinamentos(alunoId, versaoDados, aoDadosAtualizados)
+  const matriculados = useMemo(() => new Set(matriculas.matriculas.map(m => m.cursoId)), [matriculas.matriculas])
 
   if (!aluno && !carregando) {
     return <main className="empty-dashboard"><div className="empty-icon"><Icon name="user" /></div><h1>Nenhum perfil encontrado.</h1><p>Faça login ou crie sua conta para acessar seu dashboard.</p><div className="empty-actions"><button className="primary-button" onClick={onEntrar}>Entrar</button><button className="secondary-button" onClick={onRegistrar}>Criar conta</button></div></main>
@@ -41,12 +50,6 @@ export function Dashboard({ onRegistrar, onEntrar, onSair }: { onRegistrar: () =
 
   if (!aluno) {
     return <main className="empty-dashboard"><p>Carregando perfil...</p></main>
-  }
-
-  const handleMatricular = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    const form = new FormData(event.currentTarget)
-    void matriculas.matricularEmCurso(String(form.get('nomeCurso') || '').trim())
   }
 
   const firstName = aluno.name?.split(' ')[0] || 'aluno'
@@ -72,7 +75,7 @@ export function Dashboard({ onRegistrar, onEntrar, onSair }: { onRegistrar: () =
       <section className="reward-banner failure">
         <span className="reward-icon"><Icon name="close" /></span>
         <div>
-          <b>Curso "{matriculas.resultado.nomeCurso}" reprovado (nota ≤ 7,0).</b>
+          <b>Curso "{matriculas.resultado.titulo}" reprovado (nota ≤ 7,0).</b>
           <small>Nenhum curso liberado e o progresso para o Premium não foi incrementado.</small>
         </div>
       </section>
@@ -84,12 +87,33 @@ export function Dashboard({ onRegistrar, onEntrar, onSair }: { onRegistrar: () =
         carregando={matriculas.carregando}
         erro={matriculas.erro}
         enviando={matriculas.enviando}
-        onMatricular={handleMatricular}
         onConcluir={matriculas.concluir}
         onDesistir={matriculas.pedirDesistencia}
+        onAbrirCatalogo={onAbrirCatalogo}
       />
       {aluno && <ProfilePanel aluno={aluno} />}
     </section>
+
+    <RecomendacoesPanel
+      recomendacoes={recomendacoes.recomendacoes}
+      carregando={recomendacoes.carregando}
+      erro={recomendacoes.erro}
+      matriculados={matriculados}
+      enviando={matriculas.enviando}
+      onMatricular={(cursoId) => { void matriculas.matricularEmCurso(cursoId) }}
+      onVerCatalogo={onAbrirCatalogo}
+    />
+
+    <AssistentePanel alunoId={String(aluno?.id ?? '')} />
+
+    <TreinamentosPanel
+      treinamentos={treinamentos.treinamentos}
+      carregando={treinamentos.carregando}
+      enviando={treinamentos.enviando}
+      sondando={treinamentos.sondando}
+      erro={treinamentos.erro}
+      onSolicitar={() => { void treinamentos.solicitar() }}
+    />
 
     <ConquistasGrid conquistas={conquistas.conquistas} carregando={conquistas.carregando} erro={conquistas.erro} />
 

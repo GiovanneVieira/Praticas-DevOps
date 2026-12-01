@@ -19,5 +19,6 @@ public record CursoConcluidoEvent(
         String nomeAluno,
         int moedas,
         int cursosConcluidos,
-        Plano plano
+        Plano plano,
+        Long cursoId
 ) {}

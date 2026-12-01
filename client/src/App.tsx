@@ -1,3 +1,5 @@
+import { useEffect } from 'react'
+import { Catalog } from './components/features/Catalog'
 import { AuthProvider, useAuth } from './context/AuthContext'
 import { usePage } from './hooks/usePage'
 import { Dashboard } from './components/features/Dashboard'
@@ -14,13 +16,21 @@ import './App.css'
  */
 function Shell() {
   const [page, setPage] = usePage()
-  const { aluno, sair } = useAuth()
+  const { aluno, carregando, sair } = useAuth()
 
   const abrirRegistro = () => setPage('register')
   const abrirLogin = () => setPage('login')
   const abrirDashboard = () => setPage(aluno ? 'dashboard' : 'login')
+  const abrirCatalogo = () => setPage(aluno ? 'catalog' : 'login')
   // encerra a sessao e volta ao inicio; o usePage persiste a pagina nova,
   // dispensando limpeza manual do storage aqui.
+  // sem sessao (logout ou 401), telas privadas caem no login
+  const paginaPrivada = page === 'dashboard' || page === 'catalog'
+  useEffect(() => {
+    if (aluno || carregando || !paginaPrivada) return
+    setPage('login')
+  }, [aluno, carregando, paginaPrivada, setPage])
+
   const encerrarSessao = () => {
     sair()
     setPage('home')
@@ -37,6 +47,7 @@ function Shell() {
         <nav className="topnav" aria-label="Navegação principal">
           <button className={page === 'home' ? 'active' : ''} onClick={() => setPage('home')}>Início</button>
           {aluno && <button className={page === 'dashboard' ? 'active' : ''} onClick={abrirDashboard}>Dashboard</button>}
+          {aluno && <button className={page === 'catalog' ? 'active' : ''} onClick={abrirCatalogo}>Catálogo</button>}
         </nav>
 
         {aluno ? (
@@ -61,8 +72,9 @@ function Shell() {
         <Login onSucesso={() => setPage('dashboard')} onTrocarParaRegistro={abrirRegistro} />
       )}
       {page === 'dashboard' && (
-        <Dashboard onRegistrar={abrirRegistro} onEntrar={abrirLogin} onSair={encerrarSessao} />
+        <Dashboard onRegistrar={abrirRegistro} onEntrar={abrirLogin} onSair={encerrarSessao} onAbrirCatalogo={abrirCatalogo} />
       )}
+      {page === 'catalog' && <Catalog />}
 
       <footer><span>LEVELUP © 2026</span><span>Aprenda. Conquiste. Evolua.</span></footer>
     </div>

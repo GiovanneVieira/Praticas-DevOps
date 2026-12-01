@@ -6,8 +6,11 @@ import java.util.UUID;
 
 public record MatriculaResponseDTO(
         UUID id,
-        String nomeCurso,
+        Long cursoId,
+        String titulo,
+        String categoria,
         CursoStatus status,
-        Double notaFinal
+        Double notaFinal,
+        Integer avaliacao
 ) {
 }
