@@ -5,6 +5,15 @@ x-k6-cenario: &k6-cenario
   user: "${K6_UID:-1000}:${K6_GID:-1000}"
   environment:
     BASE_URL: http://api:8080
+    # RBAC (Desafio 2): GET /alunos so para ADMIN — o cenario alunos-page
+    # entra com o administrador inicial (mesmas variaveis que o criam no api).
+    # (Nao sao o admin do .env: o seed da carga recreia o admin com estas credenciais.)
+    ADMIN_EMAIL: admin.carga@gamificacao.local
+    ADMIN_PASSWORD: carga-admin-123
+    # CENARIO=<nome> roda um unico cenario (ex.: recomendacoes) em vez da suite.
+    CENARIO: ${CENARIO:-}
+    # Subpasta de evidencias: "final" na suite inteira, o nome do cenario quando CENARIO esta definido (o wrapper exporta).
+    PASTA: ${PASTA:-final}
     # Fase corrente para o rotulo do cenario no dashboard web ("fase · cenario")
     FASE: ${FASE:-debug}
     # Web dashboard do k6: UI ao vivo + export de HTML auto-contido
@@ -21,7 +30,7 @@ x-k6-cenario: &k6-cenario
     - "5665"
   volumes:
     - ./tools/loadtest:/scripts:ro
-    - ./docs/arquitetura/evidencias/desafio1/${FASE:-debug}:/fase
+    - ./docs/arquitetura/evidencias/desafio${DESAFIO:-1}/${PASTA:-debug}:/fase
 
 services:
   api:
@@ -33,12 +42,32 @@ services:
       target: dev
     container_name: devops_api
     env_file:
-      - .env.api
+      # Opcionais: os valores de banco ja tem padrao no application.properties,
+      # entao "docker compose up --build" funciona mesmo sem eles.
+      - path: .env.api
+        required: false
     environment:
       # A arquitetura (VT, pool) vive no application.properties da API —
       # fonte unica de verdade. Aqui resta apenas conveniencia de dev:
       # campanhas de carga sobem com SPRING_JPA_SHOW_SQL=false.
       - SPRING_JPA_SHOW_SQL=${SPRING_JPA_SHOW_SQL:-true}
+      # --- Desafio 2: segredos e enderecos vem do .env da raiz (nunca do repo) ---
+      # Segredos vem do .env da raiz; os padroes abaixo sao de DESENVOLVIMENTO e
+      # existem para "docker compose up --build" funcionar num clone limpo.
+      # Em outro ambiente, defina as variaveis (ver .env.example).
+      - JWT_SECRET=${JWT_SECRET:-devops-grupo-7-secret-jwt-local-dev-0123456789abcdef}
+      - ML_URL=http://course-ml:8000
+      - ML_INTERNAL_KEY=${ML_INTERNAL_KEY:-}
+      - RABBITMQ_ENABLED=true
+      - RABBITMQ_HOST=rabbitmq
+      - RABBITMQ_USER=${RABBITMQ_USER:-gamificacao}
+      - RABBITMQ_PASSWORD=${RABBITMQ_PASSWORD:-gamificacao}
+      - CONSUL_ENABLED=true
+      - CONSUL_HOST=consul
+      # Endereco pelo qual o gateway alcanca esta instancia (nome do servico na rede do compose)
+      - CONSUL_ADDRESS=api
+      - ADMIN_EMAIL=${ADMIN_EMAIL:-}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
     healthcheck:
       # Imagem dev (temurin alpine) tem busybox wget; start_period generoso
       # porque o dev target compila dentro do container a cada boot.
@@ -60,6 +89,154 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      consul:
+        condition: service_healthy
+
+  # ==========================================================================
+  # Desafio 2 — API Gateway dedicado (Spring Cloud Gateway). Ponto de entrada
+  # publico unico: valida o JWT (header Bearer ou cookie de sessao), resolve o
+  # core pelo Consul (lb://gamificacao) e remove o prefixo /api.
+  # ==========================================================================
+  gateway:
+    build:
+      context: services/gateway
+      dockerfile: dockerfile
+      target: dev
+    container_name: devops_gateway
+    environment:
+      - JWT_SECRET=${JWT_SECRET:-devops-grupo-7-secret-jwt-local-dev-0123456789abcdef}
+      - CONSUL_HOST=consul
+      - CONSUL_PORT=8500
+    ports:
+      - "8000:8080"
+    # O gateway e a porta de entrada: so sobe com TODOS os servicos que ele
+    # roteia saudaveis (core e servico de ML) e com o Consul de pe.
+    depends_on:
+      consul:
+        condition: service_healthy
+      api:
+        condition: service_healthy
+      course-ml:
+        condition: service_healthy
+      ai:
+        condition: service_healthy
+    develop:
+      watch:
+        - action: rebuild
+          path: ./services/gateway/pom.xml
+        - action: sync+restart
+          path: ./services/gateway/src
+          target: /app/src
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:8080/actuator/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+      start_period: 240s
+
+  # ==========================================================================
+  # Desafio 2 — Servico de ML (FastAPI + scikit-learn). Recomenda cursos e
+  # treina o modelo de forma assincrona; sofre a carga de RNF01 isolada do
+  # core (RNF04) e pode cair sem derrubar cadastro/consulta (RNF02).
+  # ==========================================================================
+  course-ml:
+    build:
+      context: services/course-ml
+      dockerfile: dockerfile
+    container_name: devops_course_ml
+    environment:
+      - ML_INTERNAL_KEY=${ML_INTERNAL_KEY:-}
+      - RABBITMQ_URL=amqp://${RABBITMQ_USER:-gamificacao}:${RABBITMQ_PASSWORD:-gamificacao}@rabbitmq:5672//
+      # Service discovery: o course-ml tambem se registra no Consul (como "course-ml").
+      - CONSUL_HOST=consul
+      - CONSUL_PORT=8500
+      - CONSUL_ADDRESS=course-ml
+      - ML_PORT=8000
+      # Swagger/OpenAPI do ML acessiveis pelo gateway (so ADMIN): /api/ml/docs
+      - ML_ROOT_PATH=/api/ml
+    volumes:
+      - course_ml_data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 120s
+    depends_on:
+      rabbitmq:
+        condition: service_healthy
+      consul:
+        condition: service_healthy
+
+  # ==========================================================================
+  # AF — Servico de IA (Spring Boot + Spring AI): orientacao de estudo com RAG
+  # e agente com ferramentas autorizadas. A LLM (Gemini) e chamada SO aqui; a
+  # chave vem do .env (GEMINI_API_KEY) e o modelo e trocavel (AI_MODEL). Sem a
+  # chave o servico sobe e responde com o fallback (sem geracao).
+  # ==========================================================================
+  ai:
+    build:
+      context: services/ai
+      dockerfile: dockerfile
+      target: dev
+    container_name: devops_ai
+    environment:
+      - GEMINI_API_KEY=${GEMINI_API_KEY:-}
+      - AI_MODEL=${AI_MODEL:-gemini-3.8-flash}
+      - CONSUL_HOST=consul
+      - CONSUL_PORT=8500
+    develop:
+      watch:
+        - action: rebuild
+          path: ./services/ai/pom.xml
+        - action: sync+restart
+          path: ./services/ai/src
+          target: /app/src
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://localhost:8080/actuator/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+      start_period: 240s
+    depends_on:
+      consul:
+        condition: service_healthy
+
+  # ==========================================================================
+  # Desafio 2 — Infraestrutura de integracao e descoberta
+  # ==========================================================================
+  rabbitmq:
+    image: rabbitmq:4-management-alpine
+    container_name: devops_rabbitmq
+    restart: always
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-gamificacao}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-gamificacao}
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+
+  consul:
+    image: hashicorp/consul:1.20
+    container_name: devops_consul
+    restart: always
+    command: agent -dev -client=0.0.0.0 -ui
+    ports:
+      - "8500:8500"
+    healthcheck:
+      test: ["CMD-SHELL", "consul members | grep -q alive || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
 
   client:
     build:
@@ -68,7 +245,8 @@ services:
       target: dev
     container_name: devops_client
     environment:
-      - API_PROXY_TARGET=http://api:8080
+      # O client fala apenas com o gateway; o core nao e exposto para o navegador.
+      - API_PROXY_TARGET=http://gateway:8080
     develop:
       watch:
         - path: ./client/src
@@ -79,12 +257,13 @@ services:
         - path: ./client/package-lock.json
           action: rebuild
     env_file:
-      - .env.client
+      - path: .env.client
+        required: false
     ports:
       - "5173:5173"
     depends_on:
-      api:
-        condition: service_started
+      gateway:
+        condition: service_healthy
 
   postgres:
     image: postgres:16-alpine
@@ -145,7 +324,7 @@ services:
       - "5665:5665"
     volumes:
       - ./tools/loadtest:/scripts:ro
-      - ./docs/arquitetura/evidencias/desafio1/${FASE:-final}/suite:/out
+      - ./docs/arquitetura/evidencias/desafio${DESAFIO:-1}/${PASTA:-final}/suite:/out
     entrypoint: ["sh", "-c"]
     command:
       - >-
@@ -169,10 +348,12 @@ services:
           sleep 5
         done
     volumes:
-      - ./docs/arquitetura/evidencias/desafio1/${FASE:-debug}:/out
+      - ./docs/arquitetura/evidencias/desafio${DESAFIO:-1}/${PASTA:-debug}:/out
     depends_on:
       api:
         condition: service_healthy
 
 volumes:
   postgres_data:
+  rabbitmq_data:
+  course_ml_data:

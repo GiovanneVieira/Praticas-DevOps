@@ -1,0 +1,13 @@
+== suite inicio 2026-11-30T15:47:01-03:00 ==
+[loadtest] >>> CENARIO CORRENTE: login (15:47:01)
+== cenario: login fim 2026-11-30T15:48:16-03:00 ==
+[loadtest] >>> CENARIO CORRENTE: dashboard (15:48:26)
+== cenario: dashboard fim 2026-11-30T15:49:41-03:00 ==
+[loadtest] >>> CENARIO CORRENTE: ranking (15:49:51)
+== cenario: ranking fim 2026-11-30T15:51:06-03:00 ==
+[loadtest] >>> CENARIO CORRENTE: write-flow (15:51:16)
+== cenario: write-flow fim 2026-11-30T15:52:31-03:00 ==
+[loadtest] >>> CENARIO CORRENTE: alunos-page (15:52:41)
+== cenario: alunos-page fim 2026-11-30T15:53:56-03:00 ==
+[loadtest] >>> CENARIO CORRENTE: recomendacoes (15:54:06)
+== cenario: recomendacoes fim 2026-11-30T15:55:21-03:00 ==

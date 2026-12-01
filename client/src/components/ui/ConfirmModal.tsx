@@ -18,8 +18,8 @@ export function ConfirmModal({ aberto, matricula, enviando, onCancelar, onConfir
       <h3>{emAndamento ? 'Desistir do curso?' : 'Apagar do histórico?'}</h3>
       <p>
         {emAndamento
-          ? <>Você vai desistir de <strong>"{matricula.nomeCurso}"</strong>. A matrícula será removida do seu histórico e todo o progresso nela será perdido.</>
-          : <>Você vai apagar <strong>"{matricula.nomeCurso}"</strong> do seu histórico. Esta ação não pode ser desfeita.</>}
+          ? <>Você vai desistir de <strong>"{matricula.titulo}"</strong>. A matrícula será removida do seu histórico e todo o progresso nela será perdido.</>
+          : <>Você vai apagar <strong>"{matricula.titulo}"</strong> do seu histórico. Esta ação não pode ser desfeita.</>}
       </p>
       <div className="modal-actions">
         <button className="secondary-button" onClick={onCancelar} disabled={enviando}>Cancelar</button>

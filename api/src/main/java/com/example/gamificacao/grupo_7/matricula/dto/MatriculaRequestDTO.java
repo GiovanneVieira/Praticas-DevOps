@@ -1,9 +1,11 @@
 package com.example.gamificacao.grupo_7.matricula.dto;
 
-import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.PositiveOrZero;
 
 public record MatriculaRequestDTO(
-        @NotBlank(message = "O nome do curso não pode ser nulo ou vazio")
-        String nomeCurso
+        @NotNull(message = "O curso deve ser informado")
+        @PositiveOrZero(message = "O curso deve ser informado")
+        Long cursoId
 ) {
 }

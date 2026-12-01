@@ -53,6 +53,11 @@ public class Aluno {
     @Column(name = "cursos_concluidos")
     private Integer cursosConcluidos = 0;
 
+    @Enumerated(EnumType.STRING)
+    @Column(name = "papel", nullable = false)
+    @Builder.Default
+    private com.example.gamificacao.grupo_7.shared.Papel papel = com.example.gamificacao.grupo_7.shared.Papel.ALUNO;
+
     @CreationTimestamp
     private LocalDateTime createdAt;
 

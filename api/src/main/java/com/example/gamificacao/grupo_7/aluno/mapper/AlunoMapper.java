@@ -24,6 +24,7 @@ public class AlunoMapper {
     public Aluno toEntity(AlunoRequestDTO requestDTO){
         return Aluno.builder()
                 .plano(Plano.BASICO)
+                .papel(com.example.gamificacao.grupo_7.shared.Papel.ALUNO)
                 .name(requestDTO.name())
                 .moedas(0)
                 .email(requestDTO.email())
@@ -47,7 +48,9 @@ public class AlunoMapper {
                 aluno.getRa() != null ? aluno.getRa().getRa() : null,
                 aluno.getPlano(),
                 aluno.getMoedas(),
-                aluno.getCursosConcluidos()
+                aluno.getCursosConcluidos(),
+                null,
+                aluno.getPapel()
         );
     }
 

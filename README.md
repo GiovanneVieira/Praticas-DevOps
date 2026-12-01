@@ -1,10 +1,21 @@
-# 🎮 Gamificação - Prática 5 DevOps (Grupo 7)
+# 🎮 LevelUp — Plataforma de aprendizagem gamificada com recomendação de cursos
+
+**Prática 5 DevOps — Grupo 7** · Avaliação Final (AF) — Estudo de Caso 1: *DevOps e QA*, 01/12/2026 · Extensão dos Desafios 1 e 2
+
+> **Nome do projeto**: **LevelUp**. Spring Boot (monólito modular) + **Spring AI** (IA generativa) + **FastAPI**
+> (Machine Learning e RAG) + **RabbitMQ** + **Spring Cloud Gateway** + **Consul**, com front em React. Sobe com um
+> único comando: `docker compose up --build`.
+> A apresentação segue o roteiro em [Roteiro da apresentação](#roteiro-da-apresentação-sequência-obrigatória-da-af).
 
 Projeto desenvolvido como parte da disciplina de Prática 5 de DevOps. Trata-se de uma aplicação full stack com arquitetura monorepo composta por:
 - **Backend (`api/`)**: API REST desenvolvida em **Java 21** com **Spring Boot 4**, **Spring Data JPA**, **Hibernate** e conexão com banco de dados relacional.
 - **Frontend (`client/`)**: Aplicação web desenvolvida com **React 19**, **TypeScript** e **Vite**.
 - **Banco de Dados (`postgres`)**: **PostgreSQL 16 (Alpine)** executado em container Docker.
 - **Orquestração & DevOps**: Ambientes containerizados com **Docker** e **Docker Compose**, contando com suporte a multi-stage builds e **Docker Compose Watch** para sincronização em tempo real (hot-reload).
+- **Serviço de ML (`services/course-ml/`)**: **Python 3.12** com **FastAPI** e **scikit-learn** (pandas, SQLAlchemy). Recomenda cursos do catálogo e treina o modelo de forma assíncrona.
+- **API Gateway (`services/gateway/`)**: **Spring Cloud Gateway** dedicado, com validação de JWT e descoberta do core pelo **Consul**.
+- **Serviço de IA (`services/ai/`)**: **Spring Boot + Spring AI** (Gemini) para a geração da orientação de estudo (RAG) e o agente com ferramentas autorizadas.
+- **Mensageria**: **RabbitMQ** para os eventos que atravessam a fronteira entre o core e o serviço de ML.
 
 ## 👥 Integrantes do Grupo
 
@@ -21,6 +32,23 @@ Projeto desenvolvido como parte da disciplina de Prática 5 de DevOps. Trata-se 
 - [Integrantes do Grupo](#-integrantes-do-grupo)
 - [Visão Geral e Arquitetura](#-visão-geral-e-arquitetura)
 - [Registro Arquitetural — B1 Architecture Lab (Desafio 1)](#-registro-arquitetural--b1-architecture-lab-desafio-1)
+- [Registro Arquitetural — Desafio 2 (ML, RabbitMQ e Gateway)](#-registro-arquitetural--desafio-2-ml-rabbitmq-e-gateway)
+  - [Estudo de caso (AF) e requisitos](#estudo-de-caso-af--devops-e-qa-01122026)
+  - [Roteiro da apresentação a–i](#roteiro-da-apresentação-sequência-obrigatória-da-af)
+  - [C4 — níveis 1, 2 e 3](#b-c4--níveis-1-2-e-3)
+  - [Serviços implementados](#serviços-implementados)
+  - [Microsserviços e gateway](#microsserviços-e-gateway)
+  - [Arquitetura hexagonal (portas e adaptadores)](#arquitetura-hexagonal--portas-e-adaptadores)
+  - [Estratégias e lógica de tratamento dos dados](#estratégias-e-lógica-de-tratamento-dos-dados)
+  - [Comunicação entre módulos e serviços](#comunicação-entre-módulos-e-serviços)
+  - [Sessão e token](#sessão-e-token-como-o-jwt-atravessa-a-borda)
+  - [Rastreabilidade dos requisitos](#rastreabilidade--requisito--onde-está-atendido)
+  - [Conferência da questão (itens a–e)](#conferência-cada-item-da-questão-onde-está-respondido)
+  - [Endpoints do serviço de ML](#endpoints-do-serviço-de-ml-course-ml)
+  - [Divisão de requisitos por integrante](#divisão-de-requisitos-por-integrante--2-por-integrante)
+  - [h) Limitações](#h-limitações)
+  - [i) Considerações finais](#i-considerações-finais)
+  - [Checklist de entregas da AF](#checklist-de-entregas-da-af)
 - [📊 Evidências — índice rápido](#-evidências--índice-rápido)
 - [🧪 Teste de Carga (k6) — Runbook](tools/loadtest/README.md)
 - [Mapeamento de Portas e Serviços](#-mapeamento-de-portas-e-serviços)
@@ -281,11 +309,1013 @@ write sustentado em escala é trabalho de **Desafio 4** (o evento já está no l
 - **Levar**: Monólito Modular + eventos (base dos Desafios 2/4); read model do ranking (seam de extração se a escala exigir); **VT + pool 50** (par medido: filas profundas com 0% erro e zero pinning); k6 por taxa de chegada (reutilizável em qualquer decisão de capacidade).
 - **Não levar (ainda)**: decomposição em serviços (sem ASR que exija); cache do top-20 (próxima alavanca de ranking, 10-100×); soak de longa duração; assincronia da escrita (Desafio 4).
 
+## 🏛 Registro Arquitetural — Desafio 2 (ML, RabbitMQ e Gateway)
+
+> **Situação-problema**: plataforma inteligente de formação profissional. O core precisa continuar cadastrando
+> colaboradores e cursos, e passa a recomendar cursos com Machine Learning, trocar eventos por RabbitMQ e expor
+> tudo por um API Gateway, sem aumentar a complexidade operacional para uma equipe reduzida.
+> A resposta aos cinco itens da questão está nas seções **a** a **e** abaixo; o que precede é o que foi implementado.
+
+### Estudo de caso (AF — DevOps e QA, 01/12/2026)
+
+> **Situação-problema (resumo do enunciado)**: uma empresa de educação corporativa quer uma plataforma inteligente de
+> formação — colaboradores avaliam competências, recebem recomendações personalizadas de cursos e acompanham a evolução.
+> Stack proposta pela equipe: **Spring Boot** (negócio), **Python** (ML), **RabbitMQ** (mensageria), **REST** entre
+> aplicações, mais **RAG** sobre documentos institucionais e **agentes de IA** para orientação e acompanhamento. A equipe
+> é reduzida e quer pouca complexidade operacional, mas prevê crescimento e evolução independente dos componentes de IA.
+> Decisão pedida: **Alternativa A** (monólito modular híbrido) ou **Alternativa B** (microsserviços).
+
+**Projeto**: **LevelUp** — plataforma de aprendizagem gamificada com recomendação de cursos por Machine Learning
+(repositório `Pratica5-DevOps`, Grupo 7). O Desafio 1 (monólito modular, eventos e virtual threads) é a base; o Desafio 2
+é a extensão para a AF.
+
+| ID | Requisito | Atendido? | Onde |
+|---|---|---|---|
+| RF01 | Cadastro e consulta de colaboradores e cursos | ✅ | módulos `aluno` e `catalogo` |
+| RF02 | Classificar o nível de competência do colaborador com ML | ✅ (como recomendação personalizada) | módulo `recomendacao` + `services/course-ml` |
+| RF03 | Recomendar cursos com informações de documentos institucionais (RAG) | ✅ | recuperação em `services/course-ml` (`domain/rag.py`); geração em `services/ai` (Spring AI) |
+| RF04 | Agentes de IA coordenarem orientação e acompanhamento, com autorização do usuário | ✅ | `services/ai` (`AgenteService`): ferramentas só com autorização e com a sessão do usuário |
+| RF05 | Acompanhar o andamento das solicitações de treinamento | ✅ | módulo `recomendacao` + RabbitMQ |
+| RNF01 | 95% das consultas de classificação em ≤ 2 s, 300 usuários | ✅ medido | p95 254 ms (suíte) / 144 ms (cenário só) |
+| RNF02 | Aceitar treinamentos com o ML indisponível | ✅ | outbox + filas duráveis |
+| RNF03 | Proteger dados pessoais e controlar acesso | ✅ | JWT em cookie `HttpOnly`, RBAC, validação em duas camadas |
+| RNF04 | Evolução independente dos componentes de IA | ✅ | fronteira core ↔ ML por contrato (ADR-002) |
+| RNF05 | Custos compatíveis com equipe reduzida | ✅ | um deployável para o core; infraestrutura no mesmo Compose |
+
+**Decisão tomada**: **Alternativa A — monólito modular híbrido** (justificativa no item [a](#a-organização-arquitetural-no-código);
+registro formal no [ADR-002](#e-adr-002--manter-o-core-modular-e-isolar-apenas-o-ml)).
+
+### Roteiro da apresentação (sequência obrigatória da AF)
+
+Cada item da sequência pedida aponta para a seção deste README que o sustenta:
+
+| Item | O que apresentar | Seção |
+|---|---|---|
+| **a)** Equipe: nome completo, RA, projeto, data | Tabela de integrantes no topo; projeto **LevelUp**; data da AF **01/12/2026** | [Integrantes](#-integrantes-do-grupo) |
+| **b)** Problema e requisitos | Estudo de caso acima e tabela RF/RNF | [Estudo de caso](#estudo-de-caso-af--devops-e-qa-01122026) |
+| **c)** Arquitetura C4 pelo README | Nível 1 (Contexto), 2 (Contêineres) e 3 (Componentes), com limites de implantação | [C4](#b-c4--nível-2-contêineres) |
+| **d)** Serviços e módulos implementados | O que cada contêiner (inclusive `ai`) e cada módulo faz | [Serviços](#serviços-implementados) e [Módulos](#dentro-do-core-spring-modulith) |
+| **e)** Microsserviços e gateway | O que é microsserviço, onde o nosso aparece, e o papel do gateway | [Microsserviços e gateway](#microsserviços-e-gateway) |
+| **f)** Arquitetura hexagonal / limpa | Portas e adaptadores em `recomendacao`, `eventos`, no serviço de ML e a porta `Llm` do serviço de IA | [Arquitetura hexagonal](#arquitetura-hexagonal--portas-e-adaptadores) |
+| **g)** Comunicação síncrona e assíncrona | REST × RabbitMQ com as justificativas | [Comunicação](#c-comunicação-arquitetural) |
+| **h)** Limitações | O que não está pronto e os trade-offs | [Limitações](#h-limitações) |
+| **i)** Considerações finais | Síntese da decisão e evidências | [Considerações finais](#i-considerações-finais) |
+
+A divisão dos requisitos por integrante (2 cada) está em [Divisão de requisitos por integrante](#divisão-de-requisitos-por-integrante--2-por-integrante).
+
+### O que mudou no repositório
+
+| Área | Mudança | Onde |
+|---|---|---|
+| Catálogo | `Curso` deixou de ser uma cópia por matrícula e virou o **catálogo compartilhado** (8.092 cursos do dataset). `Matricula` passou a guardar o que é do aluno: `status`, `notaFinal`, `avaliacao` (1–5) e `dataConclusao`. | módulo `catalogo`, `V2__catalogo.sql` |
+| Matrícula | O aluno se matricula por `cursoId`, numa listagem com filtros combináveis: **várias categorias** ao mesmo tempo (`GET /cursos?categorias=a&categorias=b`, mais `semCategoria=true`), **Recomendados** (os cursos que o recomendador escolheu para o aluno: até 100, na proporção do interesse por área, paginados de 12 em 12) e busca por título (no servidor, em todo o catálogo). Cursos em que o aluno já tem matrícula levam um marcador no cartão ("Já matriculado", "Concluído", "Reprovado"). O mesmo filtro de categorias existe em "Minhas matrículas". | `POST /alunos/{id}/matriculas`, `GET /cursos` |
+| Recomendação | Módulo novo e **profundo**: `recomendarPara`, `solicitarTreinamento` e `listarTreinamentos`. Os 3 cursos bônus da regra "concluiu, ganhou 3" agora são cursos reais recomendados. | módulo `recomendacao` |
+| Serviço de ML | FastAPI + scikit-learn: recomendação por **rating** (cold start) e por **conteúdo** (categorias dos cursos com que o aluno interagiu); treinamento assíncrono com status. | `services/course-ml/` |
+| Eventos | Módulo `eventos`: único que fala com o RabbitMQ, por **outbox transacional** (`eventos_outbox`, migração V3): o evento é gravado na mesma transação da operação e publicado em segundo plano. | módulo `eventos` |
+| Service discovery | Core e **course-ml** se registram no Consul; o gateway e o core resolvem os serviços por lá. | `ConsulCatalog`, `ConsulRegistration`, `app/infra/consul.py` |
+| Borda | Gateway dedicado com JWT e **RBAC** (`ALUNO`/`ADMIN`); sessão do navegador por **cookie HttpOnly**; Consul para descoberta. | `services/gateway/`, `SecurityConfig` |
+| **Dependências do ML** | `pyproject.toml` + `uv.lock` para desenvolvimento; `requirements.txt` gerado do lock (`uv export`) é o que a imagem instala com `pip`. | `services/course-ml/` |
+| Schema | Flyway (`V1__baseline.sql`, `V2__catalogo.sql`) e `ddl-auto=validate`. | `db/migration/` |
+
+### a) Organização arquitetural no código
+
+**Decisão: Alternativa A — Monólito modular híbrido.** O core (alunos, catálogo, matrícula, progressão,
+gamificação) continua num único deployável Spring Modulith; só o que varia por conta própria vira serviço —
+o ML, em Python. Gateway e Consul são infraestrutura de borda, não decomposição funcional.
+
+| Critério | Como a decisão responde |
+|---|---|
+| **Modularidade** | Fronteiras verificadas em build (`ModularityTests`): `catalogo`, `recomendacao` e `eventos` só são alcançados pelas interfaces nomeadas (`catalogo::cursos`, `recomendacao::recomendacoes`). Uma dependência não declarada falha o build. |
+| **Acoplamento** | `matricula` não sabe que existe ML nem RabbitMQ: chama `RecomendacaoService` e publica `ApplicationEvent`s. O serviço de ML só conhece o contrato de mensagens (ids, nunca entidades). |
+| **Escalabilidade** | O ML tem carga e linguagem próprias e escala isolado (RNF01/RNF04). O core escala por réplica registrada no Consul. |
+| **Manutenção** | Um repositório, um pipeline de build para o core, testes de fronteira automatizados. O módulo `recomendacao` tem duas implementações no mesmo seam (ML e rating), o que o torna testável sem o serviço de ML no ar. |
+| **Complexidade operacional** | Nenhuma transação distribuída, nenhum saga, um banco só no core. Em troca de quatro containers a mais (gateway, ML, RabbitMQ, Consul), ganha-se a fronteira que RNF04 exige. |
+
+**Por que não a Alternativa B (microsserviços):** decompor cadastro, matrícula, progressão e gamificação em
+serviços criaria consistência distribuída onde hoje há uma transação local (`concluir` atualiza matrícula, progresso,
+voucher, ranking e conquistas atomicamente). Nenhum requisito pede escalas diferentes para essas capacidades.
+
+### b) C4 — Níveis 1, 2 e 3
+
+#### C4 — Nível 1 (Contexto)
+
+```mermaid
+flowchart TB
+    aluno(["👤 Aluno (colaborador)"])
+    admin(["🛡️ Administrador"])
+    sistema["📄 LevelUp<br/>Plataforma de aprendizagem gamificada<br/>com recomendação por ML"]
+
+    aluno -->|"cadstra-se, matricula-se, conclui cursos,<br/>avalia, pede treinamento"| sistema
+    admin -->|"lista alunos, opera os serviços de ML e IA"| sistema
+    sistema -->|"recomenda cursos, orienta estudos,<br/>concede recompensas, mostra ranking e treinamentos"| aluno
+
+    llm["🧠 Gemini (Google GenAI)<br/>serviço externo de LLM"]
+    sistema -->|"gera orientação e responde ao assistente<br/>(Spring AI, pela chave GEMINI_API_KEY)"| llm
+```
+
+**Leitura**: as pessoas usam o sistema pelo navegador. Há **um** sistema externo: o Gemini, provedor da LLM, chamado
+só pelo serviço de IA — e só com o que o usuário autorizou compartilhar. O dataset de cursos e os documentos
+institucionais são arquivos versionados, não serviços.
+
+#### C4 — Nível 2 (Contêineres)
+
+
+```mermaid
+flowchart TB
+    aluno(["👤 Aluno"])
+    admin(["🛡️ Administrador"])
+
+    subgraph borda["Limite de implantação: borda (Docker Compose)"]
+        spa["🖥️ SPA React [client]<br/>React 19 + Vite"]
+        gw["🚪 API Gateway [services/gateway]<br/>Spring Cloud Gateway · JWT · RBAC"]
+        consul[("🗄️ Consul<br/>service discovery")]
+    end
+
+    subgraph core["Limite de implantação: core (Monólito Modular)"]
+        app["☕ Core — Monólito Modular [api]<br/>Spring Boot 4.1 · Modulith<br/>aluno · catalogo · matricula · recomendacao<br/>progressao · voucher · ranking · conquistas · eventos"]
+        pg[("🗄️ PostgreSQL 16<br/>alunos · cursos · matriculas · treinamentos<br/>read models · event_publication · eventos_outbox")]
+    end
+
+    subgraph ml["Limite de implantação: IA (evolui independente — RNF04)"]
+        courseml["🧠 course-ml [services/course-ml]<br/>FastAPI · scikit-learn · pandas · SQLAlchemy<br/>RAG: recuperação nos documentos"]
+        sqlite[("🗄️ SQLite<br/>sinais · treinamentos")]
+        modelo[("📦 model.joblib")]
+        docs[("📄 data/documentos/*.md<br/>documentos institucionais")]
+        ia["🤖 ai [services/ai]<br/>Spring Boot + Spring AI<br/>orientação e agente autorizado"]
+    end
+
+    llm["🧠 Gemini (Google GenAI)<br/>LLM externa · modelo por AI_MODEL"]
+
+    mq[("🐰 RabbitMQ<br/>curso.eventos · ml.eventos · dlx")]
+
+    aluno --> spa
+    admin --> spa
+    spa -->|"REST /api — cookie HttpOnly de sessão"| gw
+    gw -->|"consulta instâncias de gamificacao e course-ml"| consul
+    app -. "registra + TTL heartbeat" .-> consul
+    courseml -. "registra + TTL heartbeat" .-> consul
+    gw -->|"REST lb://gamificacao (prefixo /api removido)"| app
+    gw -->|"REST lb://course-ml · /api/ml/** (só ADMIN)"| courseml
+    gw -->|"REST lb://ai · /api/ai/** (sessão obrigatória)"| ia
+    ia -->|"REST com a credencial do usuário<br/>perfil, recomendações, matrículas, treinamentos"| app
+    ia -->|"REST /rag/busca<br/>trechos dos documentos"| courseml
+    ia -->|"HTTPS · Spring AI<br/>gera texto"| llm
+    courseml --> docs
+    app --> pg
+    app -->|"consulta course-ml no Consul; REST síncrono · timeout 800 ms<br/>GET /recommendations/{alunoId}"| courseml
+    app -->|"1) grava na mesma transação (outbox)<br/>2) publica em segundo plano: matricula.* · curso.* · avaliacao.* · treinamento.solicitado"| mq
+    mq -->|"consome"| courseml
+    courseml -->|"publica treinamento.status"| mq
+    mq -->|"consome (atualiza status)"| app
+    courseml --> sqlite
+    courseml --> modelo
+    ia -. "registra + TTL heartbeat" .-> consul
+```
+
+**Leitura do diagrama** (três limites de implantação independentes):
+- **Borda** — o gateway é o único ponto público; o core não é alcançável pelo navegador. Ele descobre o core e o
+  serviço de ML pelo Consul (todos os serviços se registram nele).
+- **Core** — um único deployável com sete módulos de negócio e o módulo de eventos; PostgreSQL é banco dele.
+- **IA** — dois serviços com dados próprios: `course-ml` (SQLite + artifacto; recomendação e a **recuperação** do
+  RAG) e `ai` (Spring AI; a **geração** de texto e o agente). O limite cresceu sem tocar o core: é o RNF04 na prática.
+
+#### C4 — Nível 3 (Componentes) — core
+
+```mermaid
+flowchart TB
+    subgraph core["Core — Monólito Modular (api)"]
+        direction TB
+        subgraph borda["Adaptadores de entrada (driving)"]
+            ctrlRest["Controllers REST<br/>aluno · catalogo · matricula · recomendacao · ranking · conquistas · voucher"]
+            rabbitIn["TreinamentoStatusRabbitListener"]
+            security["SecurityConfig + AlunoOwnershipInterceptor<br/>(JWT, RBAC, dono do recurso)"]
+        end
+        subgraph dominio["Módulos de negócio (núcleo)"]
+            mAluno["aluno<br/>JwtIssuer · AdminInitializer"]
+            mCatalogo["catalogo<br/>CursoService"]
+            mMatricula["matricula<br/>Matrícula · Conclusão · Recompensas"]
+            mRecomendacao["recomendacao<br/>RecomendacaoService · Treinamento"]
+            mOutros["progressao · voucher · ranking · conquistas"]
+            mEventos["eventos<br/>OutboxService · EventosDeNegocioListener"]
+        end
+        subgraph infra["Adaptadores de saída (driven)"]
+            jpa["Repositórios JPA"]
+            mlClient["MlFonteDeRecomendacao<br/>(HTTP + Consul)"]
+            rabbitOut["EventosExternosPublisher<br/>(RabbitMQ)"]
+        end
+        ctrlRest --> dominio
+        rabbitIn --> mRecomendacao
+        mMatricula --> mCatalogo
+        mMatricula --> mRecomendacao
+        mMatricula --> mEventos
+        mCatalogo --> mEventos
+        mRecomendacao --> mEventos
+        mRecomendacao --> mlClient
+        dominio --> jpa
+        mEventos --> rabbitOut
+    end
+    pg[("PostgreSQL")]
+    ml["course-ml"]
+    mq["RabbitMQ"]
+
+    jpa --> pg
+    mlClient --> ml
+    rabbitOut --> mq
+```
+
+**Leitura**: a seta entre módulos segue as dependências declaradas (`ModularityTests` falha o build se uma aparecer
+sem declaração): `matricula` → `catalogo` e `recomendacao`; `recomendacao` → `catalogo`; `eventos` observa os três.
+Nenhum módulo de negócio fala com RabbitMQ ou com o serviço de ML — só `eventos` e `recomendacao` (pelo adaptador).
+
+#### C4 — Nível 3 (Componentes) — serviço de ML
+
+```mermaid
+flowchart TB
+    subgraph ml["course-ml (FastAPI)"]
+        direction TB
+        api["api/<br/>routes_recommendations · routes_training · routes_internal · deps (X-Internal-Key)"]
+        rabbit["infra/rabbit.py<br/>consumo de curso.sinais e ml.treinamento · publicação de treinamento.status"]
+        jobs["infra/jobs.py<br/>GerenciadorTreinamentos (treino em segundo plano)"]
+        dom["domain/<br/>Recomendador · ModeloConteudo · treinar · sinais · dataset (puro, sem IO)"]
+        store["infra/<br/>db (SQLAlchemy/SQLite) · model_store (joblib) · consul"]
+    end
+    core["Core (Spring Boot)"]
+    mq["RabbitMQ"]
+    sqlite[("SQLite + model.joblib")]
+
+    core -->|"REST GET /recommendations"| api
+    mq -->|"sinais · treinamento.solicitado"| rabbit
+    rabbit --> dom
+    rabbit --> jobs
+    api --> dom
+    api --> jobs
+    jobs --> dom
+    api --> store
+    dom --> store
+    rabbit -->|"treinamento.status"| mq
+```
+
+**Leitura**: `domain/` é o núcleo — funções puras testáveis sem FastAPI, rede ou banco; `api/` e `infra/rabbit.py` são
+entradas; `infra/` (banco, modelo, Consul) são saídas. A mesma separação de portas e adaptadores do core.
+
+#### C4 — Nível 3 (Componentes) — serviço de IA
+
+```mermaid
+flowchart TB
+    subgraph ia["ai (Spring Boot + Spring AI)"]
+        direction TB
+        entrada["POST /orientacao · POST /agente (controllers)"]
+        portaLlm["«interface» Llm<br/>gerar(sistema, usuario) · modelo()"]
+        adaptSpring["SpringAiLlm<br/>(Spring AI ChatClient · Gemini)"]
+        adaptAusencia["LlmIndisponivel<br/>(sem chave: resposta vazia)"]
+        servicos["OrientacaoService · AgenteService<br/>(FerramentasDoAluno: @Tool)"]
+        clientes["CoreClient (lb://gamificacao, credencial do usuário)<br/>MlClient (lb://course-ml, /rag/busca)"]
+        consulCat["ConsulCatalog + DescobertaInterceptor"]
+    end
+    core["Core (Spring Boot)"]
+    ml["course-ml"]
+    llm["Gemini (Google GenAI)"]
+
+    entrada --> servicos
+    servicos --> clientes
+    clientes --> consulCat
+    servicos --> portaLlm
+    portaLlm --> adaptSpring
+    portaLlm --> adaptAusencia
+    adaptSpring --> llm
+    consulCat --> core
+    consulCat --> ml
+```
+
+**Leitura**: a porta `Llm` tem dois adaptadores (Spring AI e "ausência"), e o código de orientação e do agente só a
+ela fala — trocar Gemini por outro provedor é trocar o starter, sem tocar em `OrientacaoService` ou `AgenteService`.
+
+#### C4 — fontes PlantUML
+
+Os três níveis também estão em **C4-PlantUML** (padrão de documentação C4), em `docs/arquitetura/c4/`:
+`1-contexto.puml`, `2-containers.puml`, `3a-componentes-core.puml`, `3b-componentes-ml.puml`, `3c-componentes-ai.puml`. Para gerar as imagens:
+`docker run --rm -v docs/arquitetura/c4:/data plantuml/plantuml -tpng /data/*.puml` (ou o plugin PlantUML do IntelliJ).
+
+
+
+### Serviços implementados
+
+| Contêiner | Tecnologia | Responsabilidade | Estado |
+|---|---|---|---|
+| **`client`** | React 19 + Vite + TypeScript | Interface: dashboard, catálogo (filtros por categorias, "Sem categoria", "Recomendados", busca), "Para você", "Minhas matrículas" (filtro por categoria, avaliação por estrelas), "Treinamentos" | ✅ |
+| **`gateway`** | Spring Cloud Gateway (WebMVC) + Spring Security | Única entrada pública (`/api/**`): autentica o JWT (header ou cookie), aplica RBAC na rota `/api/ml/**`, resolve os serviços no Consul, remove o prefixo `/api`, expõe o Swagger | ✅ |
+| **`api`** (core) | Spring Boot 4.1 + Spring Modulith + JPA + AMQP + Flyway | Todo o negócio em módulos: aluno, catálogo, matrícula, recomendação, eventos (outbox), progressão, voucher, ranking, conquistas | ✅ |
+| **`course-ml`** | FastAPI + scikit-learn + pandas + SQLAlchemy + aio-pika | Recomendação (rating bayesiano, conteúdo e **RAG**), treinamento do modelo em segundo plano, registro no Consul | ✅ |
+| **`postgres`** | PostgreSQL 16 | Banco do core (alunos, catálogo, matrículas, treinamentos, read models, outbox) | ✅ |
+| **`rabbitmq`** | RabbitMQ 4 | Eventos entre core e ML; filas duráveis com DLQ | ✅ |
+| **`consul`** | HashiCorp Consul | Descoberta de serviço: `gamificacao`, `course-ml`, `gateway` | ✅ |
+| **`ai`** | Spring Boot 4.1 + **Spring AI** (Gemini) | Geração da orientação de estudo (sobre o RAG) e agente com ferramentas autorizadas; chama o core com a credencial do usuário | ✅ |
+| RAG (documentos institucionais) | `course-ml` (recuperação) + `ai` (geração) | Cursos citados nos documentos relevantes vêm primeiro na recomendação; orientação cita os trechos | ✅ |
+
+### Microsserviços e gateway
+
+**O que caracteriza um microsserviço**: um serviço com processo e banco próprios, implantado e escalado de forma
+independente, que se comunica com os demais por contrato (API ou mensagem) e não compartilha código nem esquema.
+
+**Onde isso existe aqui**: a solução é um **híbrido**. Um único microsserviço foi extraído — `course-ml` — porque
+atende aos três critérios: linguagem própria (Python), banco próprio (SQLite + `model.joblib`) e ciclo de vida próprio
+(modelo retreinado sem recompilar o core). Tudo o mais ficou num monólito modular por uma decisão consciente: separar
+cadastro, matrícula e progressão em microsserviços criaria transações distribuídas onde hoje há uma transação local
+(`concluir` atualiza matrícula, progresso, voucher, ranking e conquistas atomicamente) — custo que nenhum requisito
+pagava.
+
+**O papel do gateway nesta arquitetura**:
+
+| Papel | Como está implementado |
+|---|---|
+| Ponto de entrada único | O core não é exposto ao navegador; só o gateway publica a porta `8000` |
+| Autenticação | Valida assinatura e expiração do JWT (HS256, segredo compartilhado com o core); aceita `Authorization: Bearer` ou cookie `HttpOnly` |
+| Autorização de borda | `/api/ml/**` só para `ROLE_ADMIN`; o restante é autorizado no core por dono do recurso |
+| Descoberta e balanceamento | Rotas `lb://gamificacao` e `lb://course-ml` resolvidas no Consul — subir outra instância do core é só registrar |
+| Tradução de endereço | `StripPrefix=1` remove `/api`; o core serve `/alunos`, o cliente chama `/api/alunos` |
+| Erros como JSON | `401` sem sessão, `403` sem papel, `503` se o serviço estiver fora ou sem instâncias |
+| Documentação | `/api/swagger` (Swagger UI do core) e `/api/ml/docs` (do ML, só `ADMIN`) |
+
+**Por que não é uma arquitetura de microsserviços completa**: RNF05 (equipe reduzida). Cada serviço a mais é um
+pipeline, um esquema, um monitoramento e uma falha possível. A fronteira foi aberta apenas onde RNF04 exige
+(evolução independente da IA). O ADR-002 registra o trade-off.
+
+### Arquitetura hexagonal (portas e adaptadores)
+
+Na arquitetura hexagonal o **núcleo** (regras de negócio) não conhece REST, banco, broker nem HTTP; ele só conhece
+**portas** (interfaces), e os **adaptadores** implementam essas portas para cada tecnologia. Adaptadores de entrada
+(*driving*) chamam o núcleo; de saída (*driven*) são chamados por ele.
+
+**Onde isso aparece no core — módulo `recomendacao`:**
+
+```text
+                 driving (entrada)                          núcleo                          driven (saída)
+┌──────────────────────────────────┐   ┌──────────────────────────────┐   ┌─────────────────────────────────┐
+│ RecomendacaoController (REST)    │   │ RecomendacaoService           │   │ FonteDeRecomendacao  (porta)     │
+│ MatriculaController (REST)       │──▶│  recomendarPara()             │──▶│  ├─ MlFonteDeRecomendacao (HTTP) │
+│ TreinamentoStatusListener        │   │  solicitarTreinamento()       │   │  └─ RatingFonteDeRecomendacao    │
+│  (evento vindo do RabbitMQ)      │   │  registrarStatusTreinamento() │   │ CursoService (porta `cursos`)     │
+└──────────────────────────────────┘   └──────────────────────────────┘   │ TreinamentoRepository (JPA)       │
+                                                                         └─────────────────────────────────┘
+```
+
+- A **porta** `FonteDeRecomendacao` tem **dois adaptadores**: o serviço de ML e o ranking local por rating. O núcleo
+  não sabe qual respondeu; é isso que torna o fallback transparente e permite testar `RecomendacaoService` sem o ML.
+- Um seam com um único adaptador seria hipotético; com dois, é real — e é o que o código tem.
+
+**No módulo `eventos`**: os módulos de negócio publicam eventos de domínio pelo `ApplicationEventPublisher` (porta
+in-process). O adaptador de saída (`EventosExternosPublisher`) é o único que conhece RabbitMQ. Trocar o broker é trocar
+um adaptador.
+
+**Regras puras**: `Matricula.conclui()` (nota > 7), `PoliticaProgressao` e `ResultadoProgressao` são Java puro, sem
+Spring nem JPA — testados em unidade. No serviço de ML, `app/domain/` (recomendador, treinamento, sinais, dataset) não
+importa FastAPI nem SQLAlchemy.
+
+**Onde não é estrito** (honestidade): as entidades são anotadas com JPA e os serviços falam direto com os repositórios
+em vez de por portas de persistência — um atalho comum em monólitos modulares, aceito porque a modularidade é
+garantida pelas fronteiras do Modulith e não pela inversão de toda dependência.
+
+### c) Comunicação arquitetural
+
+| Interação | Canal | Por quê |
+|---|---|---|
+| Login, cadastro, logout | **REST** | Resposta imediata; o token (ou o cookie) precisa voltar na hora. |
+| Listar/consultar cursos, matricular, concluir | **REST** | Comando ou consulta do usuário com retorno síncrono. |
+| **Recomendações** (`GET /recommendations/{alunoId}`) | **REST síncrono** | Está no caminho da recompensa e da tela; o ML responde em milissegundos com vetores pré-computados. O endereço vem do **Consul**. **Timeout de 800 ms** e, sem resposta, o core cai no ranking local por rating: o ML fora do ar nunca derruba matrícula ou conclusão. |
+| Consultar status de um treinamento | **REST** (consulta) | O aluno acompanha o andamento (RF05) lendo o que o core já sabe — funciona até com o ML fora do ar. |
+| **Sinais de interesse**: `matricula.criada`, `curso.detalhado`, `curso.concluido`, `avaliacao.registrada` | **RabbitMQ (via outbox)** | Ninguém espera resposta. São insumo para o modelo. Gravados na transação da operação e publicados em segundo plano. |
+| **Solicitar treinamento** (`treinamento.solicitado`) | **RabbitMQ (via outbox)** | Treinar leva segundos; a resposta ao usuário é `202 Accepted`. Com o ML **ou o broker** fora do ar a solicitação é registrada e processada quando voltam — **RNF02**. |
+| **Progresso do treinamento** (`treinamento.status`) | **RabbitMQ** | O ML publica `QUEUED → RUNNING → DONE/FAILED`; o core atualiza o status sem que o ML precise conhecer o core. |
+
+**Os quatro critérios pedidos**, cada um com a decisão que ele determina:
+
+| Critério | O que ele determina nesta arquitetura |
+|---|---|
+| **Tempo de processamento** | Operação longa (treinar o modelo: refaz TF-IDF + SVD sobre 8 mil cursos) nunca fica no caminho da requisição — vira comando assíncrono no RabbitMQ. Recomendação é curta (vetores pré-computados), então pode ser REST. |
+| **Necessidade de resposta imediata** | Login, matrícula, conclusão e a própria recomendação precisam devolver algo ao usuário agora → REST. Sinal de interesse e progresso de treino não têm quem esteja esperando → RabbitMQ. |
+| **Desacoplamento** | Sinais chegam ao ML sem o core conhecer o serviço (publica no exchange); o status do treino volta sem o ML conhecer o core. Quem produz não sabe quem consome, e o core compila sem o Python. |
+| **Tratamento de falhas** | No REST, timeout curto + fallback local (ML fora não derruba o core). No RabbitMQ, outbox transacional (evento confirmado nunca se perde), filas duráveis, DLQ e consumidores idempotentes. |
+
+**Tratamento de falhas (detalhe):**
+- **Outbox transacional** (`eventos_outbox`): o evento externo é gravado **na mesma transação** da operação de
+  negócio (`registrar` só funciona dentro dela). Um publicador em segundo plano envia ao RabbitMQ o que ainda não
+  foi enviado e só então marca a linha; com o broker fora do ar a linha fica e é reenviada a cada segundo. A
+  operação desfeita não deixa evento; a operação confirmada sempre deixa. Entrega é **pelo menos uma vez**, por isso
+  os consumidores são idempotentes (sinal por aluno/curso/tipo; treinamento por `jobId`).
+- Filas duráveis com dead-letter exchange (`dlx`): mensagem rejeitada vai para a DLQ em vez de voltar em loop; o
+  consumidor do core não reenfileira mensagem inválida.
+- O cliente HTTP do ML tem timeout curto e fallback local por rating.
+
+### d) ASRs — requisitos arquiteturalmente significativos
+
+| ASR | Requisito | Como influencia a arquitetura |
+|---|---|---|
+| **ASR-2.1** Classificação em ≤ 2 s para 95% das consultas, 300 usuários simultâneos | **RNF01** | **Escala e integração.** O ML é um serviço à parte com vetores pré-computados e carga isolada do core. A chamada é síncrona com timeout curto (800 ms) e fallback por rating: o tempo de resposta do core não depende da saúde do ML. O cenário `recomendacoes` do k6 (300 VUs, `p(95) < 2000 ms`) existe para medir isso. |
+| **ASR-2.2** Aceitar solicitações de treinamento com o ML indisponível | **RNF02** | **Infraestrutura e falhas.** A solicitação é registrada no core (`QUEUED`) e segue para uma fila durável do RabbitMQ; o comando nunca é uma chamada síncrona ao ML. O status avança por evento quando o ML volta. |
+| **ASR-2.3** Evolução independente dos componentes de IA | **RNF04** | **Organização.** A fronteira core ↔ ML é um contrato de mensagens e um endpoint de recomendação; nenhum dos dois lados compartilha esquema de banco, linguagem ou release. O ML pode ser reescrito (ou trocado por um modelo maior) sem recompilar o core. |
+
+### e) ADR-002 — Manter o core modular e isolar apenas o ML
+
+| | |
+|---|---|
+| **Contexto** | A plataforma passa a recomendar cursos com Machine Learning. A equipe é reduzida e quer evitar complexidade operacional (RNF05), mas o ML exige Python, tem carga própria (RNF01) e precisa evoluir sem parar cadastro e consulta (RNF04). Solicitações de treinamento têm de ser aceitas com o ML fora do ar (RNF02). |
+| **Decisão** | Manter as funcionalidades de negócio num **Monólito Modular** (Spring Modulith) e extrair **apenas o serviço de ML** (FastAPI + scikit-learn), comunicado por **REST síncrono** (recomendação, com fallback local) e **RabbitMQ** (sinais, treinamento e seu progresso), com **outbox transacional** para os eventos que saem do core. Um **gateway dedicado** com JWT/RBAC e **Consul** (core, gateway e ML registrados) formam a borda. |
+| **Justificativa** | Mantém as transações locais e um único pipeline para o core; dá ao ML linguagem, escala e release próprios; o fallback por rating e a fila durável garantem que a indisponibilidade do ML não afete as funcionalidades centrais. |
+| **Consequência / trade-off** | Nenhum evento confirmado se perde: com o broker fora do ar a operação segue e o evento sai depois (medido: 3 eventos gravados com o RabbitMQ parado foram publicados em ~6 s quando ele voltou). O custo é uma tabela a mais (`eventos_outbox`), uma rodada de publicação a cada segundo e a entrega **pelo menos uma vez** — se o processo cair entre o envio e a marcação, a mensagem pode repetir, então todo consumidor tem de ser idempotente. Além disso, core e ML precisam concordar na declaração das filas (o broker recusa argumentos diferentes) e no contrato de mensagens. |
+
+### Evidência de carga do Desafio 2 (RNF01)
+
+`DESAFIO=2 ./tools/loadtest/run-loadtest.sh` roda a suíte inteira no projeto Compose `pratica5-loadtest` e grava em
+`docs/arquitetura/evidencias/desafio2/final/`. Para rodar só este cenário (cerca de 7 minutos no total), acrescente
+`CENARIO=recomendacoes`: as evidências vão para `desafio2/recomendacoes/`. O wrapper sobe **postgres + api + course-ml** (e, por dependência,
+RabbitMQ e Consul) e **confere que a recomendação vem do ML** antes de medir — sem o serviço, o core cairia no
+fallback por rating e o cenário mediria a reserva, não o ML.
+
+**RNF01 — 95% das consultas de classificação em até 2 s, com 300 usuários simultâneos:**
+
+| Cenário | Executor | Requisições (75 s) | p95 | Máx | Falhas | Veredito |
+|---|---|---|---|---|---|---|
+| `recomendacoes` (`GET /alunos/{id}/recomendacoes?limit=6`) | constant-vus, **300 VUs** | **20.520** (~274 req/s) | **254 ms** | 693 ms | **0%** | ✅ p95 < 2 s |
+
+O caminho medido é o do usuário: k6 → core (JWT, RBAC) → Consul → `course-ml` → resposta. Em 75 s o core registrou
+apenas 3 quedas para o fallback. Rodando o cenário sozinho (`CENARIO=recomendacoes`), sem a concorrência dos outros
+cenários pela máquina: **21.265 req, p95 144 ms, 0% de falhas**. Isolado (k6 direto no serviço, 300 VUs sem pausa), o `course-ml` sustenta ~1.430 req/s
+com p95 de 328 ms.
+
+**Cenários herdados do Desafio 1** (mesma suíte, mesma máquina; servem para comparar, não como meta deste desafio):
+
+| Cenário | p95 Desafio 1 | p95 agora | Observação |
+|---|---|---|---|
+| `ranking` | 575 ms | 969 ms | ~3,6k req/s entregues (antes ~5k) |
+| `dashboard` | 810 ms | 1.139 ms | ~4,3k req/s entregues (antes ~5,8k) |
+| `alunos-page` | 413 ms | 5.032 ms | **regressão a investigar** — ver nota |
+| `login` | 7.167 ms | 8.275 ms | BCrypt; mesmo comportamento de antes |
+| `write-flow` | 30,0 s | 30,0 s | limitado pelo timeout do k6, como antes |
+
+> **Nota sobre `alunos-page`**: com o RBAC, `GET /alunos` passou a ser exclusivo de `ADMIN`, e o cenário foi ajustado
+> para entrar como um administrador criado pelo seed. Ficou claramente mais lento que no Desafio 1 (290 req/s contra
+> ~1.260) e a causa **não foi isolada**: as hipóteses são a CPU dividida com os contêineres novos (RabbitMQ, Consul,
+> course-ml) rodando na mesma máquina durante a suíte, ou a validação do JWT por requisição. O `dashboard` e o
+> `ranking` também perderam ~25–40%, o que favorece a primeira hipótese, mas não a prova.
+
+Comandos: `DESAFIO=2 ./run-loadtest.sh` (a porta 5433 do Postgres do harness pode estar ocupada —
+`LOADTEST_EXTRA_COMPOSE_FILES="/tmp/portes.yaml"`, com um override de `ports`, desvia sem tocar no Compose do projeto).
+A pasta de evidências só é substituída com `LOADTEST_SUBSTITUIR=1`.
+
+### Estratégias e lógica de tratamento dos dados
+
+#### Catálogo (core)
+
+| Decisão | Regra | Motivo |
+|---|---|---|
+| **Fonte única** | `services/course-ml/data/Online_Courses.csv` (8.824 linhas) alimenta os dois lados: o core pela migração `V2__catalogo.sql` e o serviço de ML direto. | Uma fonte só para os dois lados falarem do mesmo curso. |
+| **O que é curso** | Só linhas cuja coluna de índice é um inteiro: 8.092 cursos. As demais são resíduos do arquivo. | Descarta linhas quebradas sem heurística. |
+| **Identificador** | `id` = posição da linha entre as válidas (0 a 8.091), **igual nos dois lados** (`tools/build-catalog.py` e `ML_ID_POLICY=posicao`). | A coluna de índice do CSV não é única: o arquivo tem blocos por site com índice recomeçando em 0 (só 4.843 valores distintos). |
+| **Campos importados** | `titulo`, `categoria`, `sub_categoria`, `rating` (0–5), `visualizacoes`, `skills`, `nivel`, `duracao`, `url`. | São os que o catálogo mostra e o recomendador usa. |
+| **Limpeza** | `rating` vem como `"4.9stars"` → 4.9; `visualizacoes` como `"10,438 "` → 10438; vazios viram `NULL`. | Feita no gerador da migração e no loader do ML com as mesmas regras. |
+| **Cursos sem categoria** | 5.273 dos 8.092 não têm categoria no dataset (bloco FutureLearn). Entram com `NULL` e aparecem no filtro **"Sem categoria"**. | Sem essa opção, 65% do catálogo não aparece em nenhum filtro. |
+| **Cursos bônus** | A regra "concluiu com nota > 7, ganha 3 cursos" continua na `PoliticaProgressao`; os cursos passaram a ser **reais**, escolhidos pelo recomendador, excluindo os que o aluno já tem. | Antes eram placeholders ("Curso Liberado N"). |
+
+`rating` e `visualizacoes` são usados no core só para ordenar e exibir o catálogo; o cálculo da recomendação é do ML.
+
+**Regenerar o catálogo:** `python3 tools/build-catalog.py` regrava `V2__catalogo.sql`. Rode sempre que o dataset mudar — a migração já aplicada não é reexecutada, então em ambiente com a V2 aplicada é preciso recriar a base (`docker compose down -v`) ou versionar uma migração nova.
+
+#### Recomendação (serviço de ML)
+
+A pergunta é *"quais cursos ainda não cursados pelo aluno fazem mais sentido para ele?"*. Há duas estratégias, escolhidas pela quantidade de histórico, e uma terceira para o meio-termo:
+
+| Estratégia | Quando | Como |
+|---|---|---|
+| **`RATING`** (cold start) | Aluno sem sinais | Ranking global por **média bayesiana** do rating: `(peso·rating + 10·3,0) / (peso + 10)` com `peso = ln(1 + visualizações)`. Um 4,9 com 50 visualizações não ganha de um 4,7 com 10 mil. Desempate: visualizações, `id`. |
+| **`CONTEUDO`** | Aluno com sinais | TF-IDF de `categoria + subcategoria + skills` reduzido a 100 dimensões por `TruncatedSVD`. **Um perfil por área de interesse** (média ponderada dos vetores dos cursos com que o aluno interagiu naquela categoria); cada curso pontua pelo perfil a que mais se parece (cosseno). |
+| **`MISTO`** | Histórico insuficiente para preencher a lista | Completa com o ranking por rating. |
+
+**Ordenação dentro de `CONTEUDO`:** `0,7 × similaridade + 0,3 × (rating bayesiano / 5)`. Um curso parecido, mas mal avaliado, fica atrás de um parecido e bem avaliado.
+
+**Diversidade por área:** as vagas são repartidas entre as áreas na proporção do interesse do aluno (repartição por maior resto: a cada vaga escolhe a área que mais a merece) e a lista é intercalada. Quem tem 60% do interesse em Matemática e 40% em Negócios vê ~60/40. Áreas com menos de 5% do interesse não recebem cota própria. Sem isso, os vizinhos mais próximos de um perfil único eram todos da área dominante — e a área minoritária podia ter cosseno ≤ 0 e sumir.
+
+**Sinais e pesos** (o que o aluno fez, recebido pelo RabbitMQ):
+
+| Evento | Peso | Observação |
+|---|---|---|
+| `curso.detalhado` | 1 | Abriu os detalhes |
+| `matricula.criada` | 2 | Matriculou-se (inclui cursos bônus) |
+| `curso.concluido` | 3 | Concluiu com nota > 7 |
+| `avaliacao.registrada` | 3 × (0,5 + nota/5) | Avaliação 1–5 dada ao concluir: nota 1 pesa 0,8; nota 5 pesa 3 |
+
+Os sinais são **idempotentes** por `(aluno, curso, tipo)`: um evento repetido atualiza, não duplica.
+
+**Treinamento do modelo** (`POST /trainings`, assíncrono): refaz o TF-IDF + SVD e grava `model.joblib`; devolve variância explicada, nº de componentes, de itens e de sinais. O modelo da baseline é treinado na subida, se não houver artefato.
+
+#### RAG — recuperação nos documentos institucionais (RF03)
+
+O RAG foi dividido em **recuperação** (Python, no `course-ml`) e **geração** (Spring AI, no serviço `ai`). Assim cada
+parte fica na linguagem e no serviço que já têm o dado, sem um contêiner só para isso.
+
+| Etapa | Onde | Como |
+|---|---|---|
+| **R** — documentos | `services/course-ml/data/documentos/` | 8 Markdown: sete trilhas de formação (Dados, Segurança, Liderança, Projetos/Ágeis, Cloud/DevOps, Marketing, Finanças) e a política de treinamento. Cada trilha cita cursos pelo título exato do catálogo e tem uma seção "Para quem" com os perfis a que se destina. |
+| **R** — indexar | `course-ml/domain/rag.py` | Cada parágrafo vira um trecho (lembrando a seção) e é indexado por **TF-IDF direto** (cosseno), sem redução por SVD. Por trecho, os cursos do catálogo citados literalmente (títulos com 2+ palavras). |
+| **R** — expandir a consulta | `rag.py` | O aluno escreve em português ("Desenvolvedor") e o catálogo fala, em grande parte, em inglês. A consulta perde palavras vazias, vai a radicais (junta flexões) e passa por um **léxico de termos de carreira** (desenvolvedor → developer, software, programming, devops…; dados → data, analytics, SQL…). |
+| **R** — consultar | `course-ml` | A consulta é o interesse digitado ou, sem ele, a descrição dos cursos com que o aluno interagiu. Devolve os trechos mais parecidos. |
+| **AG** — recomendar | `course-ml` | **Só com interesse explícito** os cursos citados vêm primeiro (`estrategia = RAG`, `origem = documento`, motivo "Citado no documento «…» (seção)"). Regras: o documento melhor colocado decide a trilha; dele entram as citações na ordem do documento (fundamentos antes de avançados); só cursos relacionados à consulta; recuperação fraca (cosseno < 0,30, ex.: "idiomas") não reordena. |
+| **AG** — gerar | `services/ai` | `POST /api/ai/orientacao` reúne perfil, recomendações (com `origem`) e trechos, e pede ao Gemini uma orientação de 80–160 palavras com a instrução de citar só o que recebeu. |
+
+Por que essas regras: foram calibradas no catálogo real, a partir de resultados errados.
+
+- *Sem SVD*: com 6 documentos, a redução misturava os assuntos ("marketing digital" recuperava a trilha de Dados).
+- *Léxico*: "Desenvolvedor" sozinho não casava com nada (a palavra não está nos documentos nem no vocabulário).
+- *Só o documento do topo cita cursos*: um trecho bem colocado de outra trilha emprestava cursos de outra área.
+- *Só com interesse explícito*: a consulta por perfil junta o texto de vários cursos e casa com trechos por palavras
+  genéricas ("analysis", "management"), o que tornava a trilha "topo" arbitrária — o perfil continua atendido pela
+  estratégia de conteúdo, e os trechos seguem como contexto para a orientação.
+
+Por que TF-IDF e não embeddings: o corpus é pequeno, os trechos citam cursos pelo nome e a consulta é o próprio
+vocabulário do catálogo — casar termos é o que importa aqui, e evita um modelo de embedding no contêiner. Se os
+documentos crescerem, o `IndiceRag` é o único lugar a trocar.
+
+**Sem LLM configurada** (`GEMINI_API_KEY` em branco ou falha do fornecedor): a orientação vira um resumo fixo dos
+mesmos dados ("…próximos passos sugeridos: curso X (motivo)…") e a resposta marca `geradoPorLlm = false`.
+
+#### O que o core faz com a resposta do ML
+
+O módulo `recomendacao` tem duas fontes no mesmo seam (`FonteDeRecomendacao`), consultadas nesta ordem:
+
+1. **`MlFonteDeRecomendacao`**: chama `GET /recommendations/{alunoId}` no `course-ml`, com timeout de **800 ms**. O endereço vem do **Consul** (`course-ml`), com a URL fixa `app.ml.url` como reserva.
+2. **`RatingFonteDeRecomendacao`** (fallback): ranking por rating direto no PostgreSQL, com os critérios do cold start.
+
+A primeira resposta não vazia vence. Em qualquer falha do ML (fora do ar, lento, resposta inválida) a recomendação sai do fallback — o ML nunca derruba matrícula, conclusão ou cadastro. Os `id`s devolvidos são sempre **hidratados no catálogo do core** (título, categoria e rating vêm do PostgreSQL, não do ML): o core continua sendo a fonte da verdade dos cursos.
+
+### Comunicação entre módulos e serviços
+
+#### Dentro do core (Spring Modulith)
+
+Módulos de negócio e o que expõem (verificado por `ModularityTests` no build — dependência não declarada falha o CI):
+
+| Módulo | Responsabilidade | Expõe | Depende de |
+|---|---|---|---|
+| `aluno` | Cadastro, login, logout, papel (RBAC) | `Aluno`, `AlunoRepository`, `AlunoService`, DTOs | `shared` |
+| `catalogo` | Catálogo de cursos | `Curso`; interface nomeada `catalogo::cursos` (`CursoService`) | `shared` |
+| `matricula` | Matrícula, conclusão, recompensas | `Matricula`, eventos `MatriculaCriadaEvent`, `CursoConcluidoEvent`, `AvaliacaoRegistradaEvent` | `aluno`, `catalogo`, `recomendacao::recomendacoes`, `voucher`, `progressao` |
+| `recomendacao` | Recomendações e treinamentos | `CursoRecomendadoDTO`, `TreinamentoSolicitadoEvent`; interface `recomendacao::recomendacoes` (`RecomendacaoService`) | `catalogo::cursos` |
+| `eventos` | **Único que fala com o RabbitMQ** (outbox inclusa) | — (só consome eventos dos outros) | `matricula`, `catalogo`, `recomendacao` |
+| `progressao`, `voucher`, `ranking`, `conquistas` | Regras e read models do Desafio 1 | como antes | como antes |
+| `shared` | Tipos comuns e infraestrutura de chamada (`JwtIssuer`, `SessaoCookie`, `ConsulCatalog`, `EventoExterno`) | — | — |
+
+**Eventos de domínio (in-process):** quem produz não conhece quem consome. `ApplicationEventPublisher` entrega aos listeners:
+
+| Evento | Consumidores internos | Vai para o RabbitMQ? |
+|---|---|---|
+| `CursoConcluidoEvent` | `ranking`, `conquistas` (`AFTER_COMMIT`, transação própria) | Sim, como `curso.concluido` |
+| `MatriculaCriadaEvent` | — (apenas outbox) | Sim, `matricula.criada` |
+| `CursoDetalhadoEvent` | — (apenas outbox) | Sim, `curso.detalhado` |
+| `AvaliacaoRegistradaEvent` | — (apenas outbox) | Sim, `avaliacao.registrada` |
+| `TreinamentoSolicitadoEvent` | — (apenas outbox) | Sim, `treinamento.solicitado` |
+
+**Regra de fronteira:** só o que interessa ao serviço de ML atravessa a borda. Ranking e conquistas continuam ouvindo os mesmos eventos in-process — nenhum deles sabe que existe broker.
+
+#### Outbox transacional (`eventos_outbox`, migração V3)
+
+1. O listener do módulo `eventos` ouve o evento de domínio **dentro** da transação do negócio e grava a linha na outbox (`registrar` é `MANDATORY`: falha se não houver transação). Operação desfeita → nenhuma linha.
+2. `OutboxService.publicarPendentes()` roda a cada segundo: envia ao RabbitMQ as linhas ainda não publicadas e **só então** marca `publicado_em`. Falha de envio deixa a linha para a rodada seguinte (a cada segundo, sem limite de tentativas).
+3. Linhas publicadas ficam 24 h como comprovante e são removidas.
+
+Entrega **pelo menos uma vez**: se o processo cair entre o envio e a marcação, a mensagem pode repetir, e por isso os consumidores são idempotentes (sinal por `(aluno, curso, tipo)`; treinamento por `jobId`).
+
+#### Entre core e serviço de ML
+
+| Interação | Canal | Formato |
+|---|---|---|
+| Recomendação | REST síncrono, via Consul | `GET /recommendations/{alunoId}?limit=6&exclude=…&interesse=…` → `{estrategia, itens[{curso_id, titulo, categoria, rating, motivo, origem}]}` |
+| Sinais | RabbitMQ, exchange `curso.eventos` (topic) → fila `curso.sinais` | Envelope `{eventId, eventType, timestamp, payload{alunoId, cursoId, avaliacao}}` |
+| Solicitação de treino | RabbitMQ, exchange `curso.eventos` → fila `ml.treinamento` | Envelope com `payload{jobId, alunoId}` |
+| Progresso do treino | RabbitMQ, exchange `ml.eventos` (topic) → fila `ml.treinamento.status` | `{jobId, status, detalhe, timestamp}` |
+
+- Filas duráveis com dead-letter exchange `dlx` (fanout) e DLQs; o consumidor do core não reenfileira mensagem inválida.
+- Core e ML declaram as mesmas filas com **os mesmos argumentos** (o broker recusa declaração divergente com erro 406).
+- O ML só é alcançável pela rede interna: `/internal/*` e `/trainings*` pedem o header `X-Internal-Key` (`ML_INTERNAL_KEY`).
+
+#### Entre cliente, gateway e serviço de IA
+
+| Interação | Canal | Observação |
+|---|---|---|
+| Cliente → `POST /api/ai/orientacao`, `POST /api/ai/agente` | REST síncrono pelo gateway | O aluno pede e espera a resposta; a LLM leva segundos — por isso é uma ação explícita, nunca no caminho de matrícula ou conclusão |
+| `ai` → core (perfil, recomendações, matrículas, treinamentos) | REST síncrono, **com a credencial do usuário** | *token relay*: o cabeçalho `Authorization`/`Cookie` recebido é reenviado sem alteração; o core aplica dono do recurso e papel |
+| `ai` → `course-ml` (`/rag/busca`) | REST síncrono | Só a recuperação; as recomendações vêm do core, que já as combina com o ML |
+| `ai` → Gemini | HTTPS (Spring AI) | Único ponto por onde dado sai da plataforma; só o estritamente necessário (sem nome, e-mail ou nota) |
+
+Por que REST e não RabbitMQ entre `ai` e core: são leituras curtas no caminho de uma resposta ao usuário, e a
+autorização depende de **qual** usuário pediu — a credencial vive na requisição, não numa mensagem.
+
+#### Descoberta de serviço (Consul)
+
+- `api` se registra como `gamificacao`, `course-ml` como `course-ml` e `ai` como `ai`, todos com check TTL (heartbeat a cada 5 s); o gateway se registra como `gateway`.
+- O gateway resolve `lb://gamificacao`, `lb://course-ml` e `lb://ai` pelo Consul; o core resolve `course-ml` pelo Consul na chamada de recomendação, com cache de 10 s; o `ai` resolve core e ML pela HTTP API do Consul (`HttpClientConfig.ConsulCatalog`), com endereço de reserva na rede do Compose.
+- Consul fora do ar: o core e o ML seguem atendendo (o gateway perde as rotas até o Consul voltar, porque depende dele para achar os serviços).
+
+#### Treinamento — fluxo completo (RF05, RNF02)
+
+```
+aluno → POST /api/alunos/{id}/treinamentos → core grava status QUEUED + outbox (mesma transação) → 202
+     → publicador envia treinamento.solicitado → fila ml.treinamento → course-ml cria o job (jobId da mensagem)
+     → a cada mudança publica treinamento.status → fila ml.treinamento.status → core atualiza o status
+aluno → GET /api/alunos/{id}/treinamentos (lê o que o core já sabe: funciona com o ML fora)
+```
+
+### Sessão e token: como o JWT atravessa a borda
+
+```
+navegador ── POST /api/login {email, senha} ──▶ gateway (rota pública)
+         ◀── 200 {aluno…, token} + Set-Cookie: gamificacao_token=<JWT>; HttpOnly; SameSite=Lax; Path=/ ──
+                                          core: valida BCrypt, JwtIssuer assina (HS256, segredo JWT_SECRET)
+
+navegador ── GET /api/alunos/{id}/matriculas (cookie vai sozinho) ──▶ gateway
+   1. CookieTokenResolver: header Authorization: Bearer (bots, k6) ou cookie; o header tem precedência
+   2. valida assinatura e expiração com o MESMO segredo → authorities do claim "roles" (ROLE_ALUNO / ROLE_ADMIN)
+   3. rota: /api/ml/** exige ROLE_ADMIN; /api/** genérica segue ao core com o prefixo /api removido
+                                          core:
+   4. TokenResolver (header ou cookie) + JwtDecoder: valida DE NOVO (quem chega pela rede interna precisa de token)
+   5. SecurityConfig: GET /alunos exige ROLE_ADMIN; /login, /logout, /health e cadastro são públicos
+   6. AlunoOwnershipInterceptor: em /alunos/{alunoId}/... o alunoId do caminho tem de ser o do token (senão 403);
+      ADMIN passa. Id desconhecido responde 403, não 404, para não revelar existência.
+```
+
+| Campo do token | Valor | Validade |
+|---|---|---|
+| `sub` | `alunoId` | `exp` = 8 h (configurável, `JWT_TTL_MINUTES`); o cookie expira junto |
+| `roles` | `["ROLE_ALUNO"]` ou `["ROLE_ADMIN"]` | |
+| `iss` | `gamificacao` | |
+| — | **nunca** nome, e-mail, senha ou RA | Dado pessoal não sai da aplicação |
+
+**Token relay para o agente (RF04):** quando o pedido vai ao serviço de IA, o gateway repassa o cabeçalho
+`Authorization` ou `Cookie` recebido, e o serviço de IA reenvia **o mesmo** cabeçalho ao core em cada ferramenta. O
+agente não tem credencial própria: a permissão é a do usuário, a cada chamada.
+
+`POST /api/logout` apaga o cookie (público: funciona com a sessão já expirada). O JavaScript nunca lê o token (cookie `HttpOnly`): o cliente guarda só um marcador de "há sessão" e o perfil do aluno, e trata `401` como sessão expirada.
+
+O administrador inicial nasce na primeira subida (`ADMIN_EMAIL`/`ADMIN_PASSWORD`, senha de 12+ caracteres), e o seed do harness cria o seu próprio (`admin.carga@gamificacao.local`).
+
+### Rastreabilidade — requisito → onde está atendido
+
+| Requisito | Como é atendido | Onde |
+|---|---|---|
+| **RF01** Cadastro e consulta de colaboradores e cursos | `POST/GET /alunos`; catálogo `GET /cursos` (categorias múltiplas, "Sem categoria", busca por título no servidor, paginação) | `aluno`, `catalogo` |
+| **RF02** Classificar o nível de competência com ML | Recomendação por conteúdo sobre o histórico do aluno; avaliação 1–5 ao concluir; treinamento do modelo | `recomendacao`, `services/course-ml` |
+| **RF03** Recomendar cursos a partir de RAG | Documentos institucionais indexados no `course-ml` (recuperação); cursos citados vêm primeiro; orientação gerada no `ai` (Spring AI) | `services/course-ml/app/domain/rag.py`, `services/ai/.../orientacao` |
+| **RF04** Agentes de IA com autorização do usuário | Agente com ferramentas no `ai`; só com `autorizado: true` e com a sessão do usuário (token relay) | `services/ai/.../agente` |
+| **RF05** Acompanhar solicitações de treinamento | `POST/GET /alunos/{id}/treinamentos`; status por evento (`QUEUED → RUNNING → DONE/FAILED`) | `recomendacao`, painel "Treinamentos" |
+| **RNF01** 95% em ≤ 2 s, 300 usuários | Serviço de ML isolado, vetores pré-computados, timeout + fallback | medido: p95 254 ms (suíte) / 144 ms (cenário só) |
+| **RNF02** Aceitar treinos com o ML fora | Solicitação registrada no core + fila durável (via outbox) | `OutboxService`, filas do RabbitMQ |
+| **RNF03** Proteger dados e controlar acesso | JWT em cookie `HttpOnly`, RBAC, autorização por dono, validação em duas camadas, só identificadores nas mensagens | `SecurityConfig`, `AlunoOwnershipInterceptor`, gateway |
+| **RNF04** Evolução independente da IA | Fronteira core ↔ ML é um contrato (endpoint + mensagens); nada compartilhado além disso | ADR-002 |
+| **RNF05** Custo compatível com equipe reduzida | Um único deployável para o core; quatro contêineres de infraestrutura a mais, todos no mesmo Compose | ADR-002 |
+
+### Segurança (RNF03)
+
+- **RBAC**: o JWT carrega o papel (`roles: ["ROLE_ALUNO"]` ou `["ROLE_ADMIN"]`). `ALUNO` só alcança recursos sob
+  `/alunos/{alunoId}/...` quando o `alunoId` é o dele (`AlunoOwnershipInterceptor`, 403 caso contrário);
+  `ADMIN` lista e consulta qualquer aluno. Um id desconhecido responde 403 para outro aluno, não 404, para não
+  revelar se existe.
+- **Cookie HttpOnly**: no login e no cadastro o core grava o JWT num cookie `gamificacao_token` (`HttpOnly`,
+  `SameSite=Lax`); o JavaScript nunca enxerga o token. `POST /logout` apaga o cookie. Bots e o k6 continuam
+  usando `Authorization: Bearer` — o gateway e o core aceitam os dois, com o header tendo precedência.
+- **Validação em duas camadas**: o gateway valida a assinatura e a expiração; o core valida de novo, então quem
+  alcança a aplicação pela rede interna ainda precisa de um token válido. O segredo (`JWT_SECRET`, 32+ bytes)
+  é compartilhado só entre os dois; ausente ou curto, a aplicação não sobe.
+- **Serviço de ML**: não é exposto ao navegador. A única rota é `/api/ml/**` (operação, ex.: `/api/ml/health`), restrita a `ADMIN` no gateway; o core o alcança pela rede interna, com endereço resolvido no Consul.
+- **Dados nas mensagens**: eventos levam apenas identificadores (`alunoId`, `cursoId`, `avaliacao`); nunca nome,
+  e-mail ou senha. A chave interna (`ML_INTERNAL_KEY`) protege os endpoints administrativos do ML, que não é
+  exposto pelo gateway.
+- **Administrador inicial**: criado na primeira subida a partir de `ADMIN_EMAIL`/`ADMIN_PASSWORD` (12+ caracteres).
+
+### Conferência: cada item da questão, onde está respondido
+
+| Item (pontuação) | O que a questão pede | Onde está | Atendido? |
+|---|---|---|---|
+| **a)** Organização arquitetural no código (6) | Escolher A, B ou híbrida e justificar por **modularidade, acoplamento, escalabilidade, manutenção e complexidade operacional** | [a)](#a-organização-arquitetural-no-código) — decisão, uma linha na tabela para cada um dos cinco critérios e por que não a Alternativa B | ✅ |
+| **b)** C4 nível 2, Contêineres (1) | Aplicações, serviços, bancos, mecanismos de comunicação, integração com **ML, RAG e agentes**, **limites de implantação** | [b)](#b-c4--níveis-1-2-e-3) — três limites de implantação (borda, core, IA); ML, RAG e agentes implementados e desenhados nos seus contêineres | ✅ |
+| **c)** Comunicação arquitetural (2) | Quais interações usam REST e quais RabbitMQ, justificando por **tempo de processamento, resposta imediata, desacoplamento e tratamento de falhas** | [c)](#c-comunicação-arquitetural) — tabela por interação + os quatro critérios explícitos | ✅ |
+| **d)** Três ASRs (0,5) | Três requisitos da tabela e como cada um influencia **organização, integração, infraestrutura ou segurança** | [d)](#d-asrs--requisitos-arquiteturalmente-significativos) — RNF01 (escala/integração), RNF02 (infraestrutura/falhas), RNF04 (organização) | ✅ |
+| **e)** ADR (0,5) | Contexto, decisão, justificativa e **uma** consequência ou trade-off | [e)](#e-adr-002--manter-o-core-modular-e-isolar-apenas-o-ml) | ✅ |
+
+**Cobertura entre proposta e código:** os cinco requisitos funcionais e os cinco RNFs têm implementação e evidência
+(ver [Rastreabilidade](#rastreabilidade--requisito--onde-está-atendido)). O que a proposta desenha e o código ainda
+não entrega no formato ideal está em [Limitações](#h-limitações).
+
+### Observabilidade: log de requisições
+
+O core registra cada requisição HTTP em `INFO` (`RequestLogFilter`), na frente da cadeia de seguranca — por isso
+entram também as respostas `401`/`403` geradas antes de qualquer controller:
+
+```text
+INFO  c.e.g.grupo_7.RequestLogFilter : GET /alunos/64ab59a6-…/recomendacoes?limit=6 -> 200 (41 ms)
+INFO  c.e.g.grupo_7.RequestLogFilter : POST /login -> 401 (62 ms)
+```
+
+Formato: `MÉTODO caminho[?query] -> status (duração)`. Health checks (`/health`, `/actuator/health/**`) ficam fora para
+não poluir o log. Ver: `docker compose logs -f api | grep RequestLogFilter`.
+
+### Endpoints do serviço de ML (`course-ml`)
+
+O serviço não é exposto ao navegador: o core o chama pela rede interna (endereço resolvido no Consul) e o gateway só
+publica `/api/ml/**` para `ADMIN`. Rotas marcadas com 🔑 exigem o header `X-Internal-Key: <ML_INTERNAL_KEY>` (o core
+não precisa dele para recomendar — a rota é aberta; os demais callers são internos). Swagger próprio:
+`http://localhost:8000/api/ml/docs` (administrador) ou `http://course-ml:8000/docs` na rede do Compose.
+
+| Método | Rota | Auth | Descrição |
+|---|---|---|---|
+| GET | `/health` | — | `{"status":"ok","modelo":"baseline"\|"pronto"}` |
+| GET | `/recommendations/{aluno_id}?limit=6&exclude=1,2&interesse=texto` | — | Recomendações do aluno (`limit` 1–100; `exclude` = cursos já matriculados; `interesse` = texto livre para o RAG). Cada item traz `origem`: `documento`, `conteudo` ou `rating` |
+| GET | `/rag/busca?q=texto&k=4` | — | **RAG**: trechos dos documentos institucionais mais parecidos, com os cursos citados |
+| POST | `/internal/signals` | 🔑 | Registra um sinal de interesse (idempotente por aluno/curso/tipo) |
+| POST | `/trainings` | 🔑 | Agenda um treinamento → `202` + `Location: /trainings/{job_id}` |
+| GET | `/trainings/{job_id}` | 🔑 | Status de um treinamento (`404` se desconhecido) |
+| GET | `/trainings?aluno_id=` | 🔑 | Treinamentos (todos, ou de um aluno) |
+
+```jsonc
+// GET /recommendations/7f3c…?limit=2
+{"estrategia":"CONTEUDO","itens":[
+  {"curso_id":416,"titulo":"IBM Data Science Professional Certificate","categoria":"Data Science","rating":4.6,
+   "motivo":"Parecido com cursos que você cursou"},
+  …]}
+
+// POST /internal/signals            -> 204
+{"aluno_id":"…","curso_id":416,"tipo":"MATRICULA","avaliacao":null}
+//   tipo: DETALHE | MATRICULA | CONCLUIDO | AVALIACAO (este exige avaliacao 1–5)
+
+// POST /trainings                   -> 202
+{"job_id":"…","status":"QUEUED","solicitado_em":"2026-12-01T13:02:18+00:00"}
+// GET  /trainings/{job_id}
+{"job_id":"…","status":"DONE","solicitado_em":"…","concluido_em":"…",
+ "detalhe":"var_explicada=0.678; n_componentes=100; n_itens=8092; n_sinais=3","aluno_id":null}
+```
+
+Endpoints do serviço de IA (Spring AI) estão em [visão geral](#visão-geral) e na seção [RAG](#rag--recuperação-nos-documentos-institucionais-rf03).
+
+**Filas que o serviço usa** (contrato com o core, detalhe em [Comunicação](#entre-core-e-serviço-de-ml)): consome
+`curso.sinais` e `ml.treinamento`; publica em `ml.treinamento.status`.
+
+### Divisão de requisitos por integrante (2 por integrante)
+
+A AF pede que cada integrante desenvolva **2 requisitos**. A divisão abaixo segue a coesão com o código: cada
+requisito aponta para os arquivos que o implementam e para a decisão de arquitetura que o sustenta, para que cada um
+apresente o que fez e o porquê.
+
+| Integrante | Requisito | Situação |
+|---|---|---|
+| **Enzo Yamaoka Borlini** (236774) | RF01 — Cadastro e consulta de colaboradores e cursos | ✅ implementado |
+| | RNF03 — Proteção de dados e controle de acesso | ✅ implementado |
+| **Giovanne Vieira de Queiroz** (235969) | RF02 — Classificação/recomendação com ML | ✅ implementado |
+| | RF05 — Andamento das solicitações de treinamento (+ RNF02) | ✅ implementado |
+| **Lucas Marino Tomazeli** (235798) | RF03 — Recomendação com RAG | ✅ implementado (recuperação no `course-ml`, geração no `ai`) |
+| | RF04 — Agentes de IA com autorização do usuário | ✅ implementado (`services/ai`, Spring AI) |
+
+#### Enzo — RF01: cadastro e consulta de colaboradores e cursos
+
+**O que foi feito**
+- Catálogo de 8.092 cursos importado do dataset pela migração `V2__catalogo.sql`, com id compartilhado com o ML.
+- `Curso` deixou de ser uma cópia por matrícula e virou catálogo; `Matricula` passou a guardar status, nota, avaliação e data.
+- Endpoints `GET /cursos` (paginação, filtro "ou" por várias categorias, "Sem categoria", busca por título no
+  servidor), `GET /cursos/categorias`, `GET /cursos/{id}`, `POST /cursos/{id}/acessos`, matrícula por `cursoId`.
+- Front: catálogo com filtros combináveis, "Recomendados", paginação numerada, marcadores "Já matriculado/Concluído",
+  filtro por categoria em "Minhas matrículas", seletor de avaliação por estrelas.
+- `POST /alunos`, `GET /alunos/{id}`, `GET /alunos/ra/{ra}`, `GET /alunos` (paginado, só `ADMIN`).
+
+**Por quê**
+- *Catálogo compartilhado*: antes cada matrícula criava um "curso" próprio (um nome livre), o que impedia recomendar e
+  filtrar. Um catálogo único dá identidade ao curso e permite que o ML e o core falem do mesmo id.
+- *Id por posição do dataset*: a coluna de índice do CSV não é única (blocos por site); a posição da linha é a mesma
+  regra nos dois lados (`tools/build-catalog.py` e `ML_ID_POLICY=posicao`).
+- *"Sem categoria"*: 65% dos cursos não têm categoria no dataset — sem essa opção eles sumiriam de qualquer filtro.
+- *Busca no servidor*: filtrar só a página carregada não encontrava um curso específico em 8 mil.
+
+**Onde olhar**: `catalogo/` (`CursoService`, `CursoController`, `CursoRepository`), `matricula/model/Matricula.java`,
+`client/src/components/features/Catalog.tsx`, `CoursesPanel.tsx`, `hooks/useCursos.ts`.
+
+#### Enzo — RNF03: proteção de dados e controle de acesso
+
+**O que foi feito**
+- JWT HS256 emitido no cadastro/login, guardado em cookie `HttpOnly` + `SameSite=Lax`; `POST /logout` apaga o cookie.
+- RBAC: `Papel` (`ALUNO`/`ADMIN`) no claim `roles`; `GET /alunos` e `/api/ml/**` só para `ADMIN`.
+- Autorização por dono: `AlunoOwnershipInterceptor` — um aluno só alcança `/alunos/{id}/...` se o `id` é o dele (403).
+- Validação em duas camadas: o gateway valida o token e o core valida de novo (quem chega pela rede interna também precisa de token).
+- O JavaScript nunca lê o token; eventos carregam só identificadores (sem nome, e-mail ou senha).
+
+**Por quê**
+- *Cookie `HttpOnly`* em vez de `localStorage`: um XSS no cliente não rouba a sessão.
+- *Duas camadas*: o gateway é a borda, mas não é a única porta — o core também é alcançável na rede interna.
+- *403 em vez de 404* para recurso de outro aluno: não revela se o aluno existe.
+- *Token mínimo*: só `sub`, `roles`, `iss` e `exp`; dado pessoal não sai da aplicação.
+
+**Onde olhar**: `SecurityConfig`, `TokenResolver`, `AlunoOwnershipInterceptor`, `shared/JwtIssuer.java`,
+`shared/SessaoCookie.java`, `services/gateway/…/security/`, testes `MatriculaFlowIntegrationTest` (401/403/cookie).
+
+#### Giovanne — RF02: classificação/recomendação com ML
+
+**O que foi feito**
+- Serviço `course-ml` (FastAPI + scikit-learn + pandas + SQLAlchemy): cold start por rating bayesiano; com histórico,
+  um perfil por área de interesse (TF-IDF + SVD) e lista proporcional ao interesse; mistura 70% similaridade / 30% rating.
+- No core, módulo `recomendacao` com a porta `FonteDeRecomendacao` e dois adaptadores (ML e rating), timeout de 800 ms.
+- Sinais de interesse emitidos pelo core (detalhe, matrícula, conclusão, avaliação 1–5) e enviados pelo RabbitMQ.
+- "Para você" no dashboard e "Recomendados" no catálogo (até 100, paginados).
+- Cursos bônus da gamificação ("concluiu, ganhou 3") passaram a ser cursos reais recomendados.
+
+**Por quê**
+- *Python à parte*: ML vive em Python; manter no core amarraria o ciclo de vida da IA ao do negócio (RNF04).
+- *Fallback por rating*: a recomendação está no caminho da recompensa; o ML fora não pode derrubar matrícula nem conclusão.
+- *Perfil por área*: um perfil único fazia a área dominante ocupar a lista inteira e a área minoritária sumir.
+- *Rating bayesiano* no cold start: um 4,9 com 50 visualizações não deve ganhar de um 4,7 com 10 mil.
+
+**Onde olhar**: `services/course-ml/app/domain/recommender.py`, `recomendacao/service/*`, `RecomendacaoServiceTest`,
+`FontesDeRecomendacaoTest`, `client/.../RecomendacoesPanel.tsx`, carga `tools/loadtest/recomendacoes.ts`.
+
+#### Giovanne — RF05: andamento das treinamentos (com RNF02)
+
+**O que foi feito**
+- `POST /alunos/{id}/treinamentos` → `202 QUEUED`; `GET /alunos/{id}/treinamentos` mostra `QUEUED → RUNNING → DONE/FAILED`.
+- Comando `treinamento.solicitado` pelo RabbitMQ; o ML publica `treinamento.status`; o core atualiza o status por evento.
+- **Outbox transacional** (`eventos_outbox`): o evento é gravado na mesma transação da operação e publicado em segundo plano.
+- Consul para descoberta do ML; gateway dedicado com as rotas `/api/**` e `/api/ml/**`; wrapper do harness sobe o ML e
+  confere que a recomendação vem dele.
+
+**Por quê**
+- *Assíncrono*: treinar leva segundos; o usuário não espera — responde `202` e acompanha.
+- *Outbox*: o commit da operação e o evento têm de acontecer juntos ou nenhum; sem outbox, um commit seguido de queda do
+  broker perderia o evento (entrega "pelo menos uma vez", consumidores idempotentes).
+- *Status por evento*: o ML não precisa conhecer o core para avisar que terminou.
+- *Status lido do core*: o aluno consulta o que o core já sabe — funciona até com o ML fora (RNF02).
+
+**Onde olhar**: `recomendacao/` (`Treinamento`, `TreinamentoStatusListener`), `eventos/` (`OutboxService`,
+`EventosRabbitConfig`), `OutboxIntegrationTest`, `TreinamentosPanel.tsx`, `tools/loadtest/run-loadtest.sh`.
+
+#### Lucas — RF03: recomendação com RAG
+
+**O que foi feito**
+- `services/course-ml/app/domain/rag.py`: carrega os documentos institucionais (`data/documentos/*.md`: sete trilhas de
+  formação — Dados, Segurança, Liderança, Projetos/Ágeis, Cloud/DevOps, Marketing, Finanças — e a política de
+  treinamento), divide em trechos com a seção, indexa por TF-IDF direto, expande a consulta por radicais e por um
+  léxico de termos de carreira, e identifica os cursos do catálogo citados em cada trecho.
+- Recomendação: com um interesse explícito, os cursos citados no documento mais aderente vêm primeiro
+  (`estrategia = RAG`, `origem = documento`), na ordem do documento. O core repassa o parâmetro `interesse` e expõe `origem`.
+- `GET /rag/busca?q=` no ML para demonstrar a recuperação; Swagger em `/api/ml/docs`.
+- Índice refeito a cada treinamento; artefato de versão anterior é descartado (formato versionado).
+- Checar na demonstração: "Desenvolvedor" → Trilha de Cloud e DevOps; "quero liderar equipes" → Liderança;
+  "marketing digital" → Marketing; sem interesse → cursos pelo histórico.
+
+**Por quê**
+- *RAG no serviço de ML*: a recuperação é busca vetorial sobre o mesmo vocabulário do catálogo — reaproveita
+  TF-IDF/SVD, não cria contêiner nem contrato novo, e mantém a recomendação em um lugar só (RNF04: o core não muda).
+- *TF-IDF em vez de embeddings*: corpus pequeno, trechos que citam cursos pelo nome, consulta no vocabulário do
+  catálogo; casar termos é o que importa e evita um modelo de embedding no contêiner.
+- *Regras calibradas em resultados errados*: o SVD misturava assuntos, "Desenvolvedor" não casava com nada e a
+  consulta por perfil escolhia a trilha errada — cada regra (léxico, documento do topo, só com interesse) veio de um
+  desses casos.
+- *Geração separada*: a parte de LLM fica no serviço `ai` (Spring AI), onde ela pertence.
+
+**Onde olhar**: `services/course-ml/app/domain/rag.py`, `recommender.py` (`recuperar_documentos`, `_cursos_dos_documentos`),
+`api/routes_recommendations.py`, `data/documentos/`, testes `tests/test_rag.py`; no core, `MlFonteDeRecomendacao`
+(`interesse`, `origem`) e `MatriculaController` (`interesse`).
+
+#### Lucas — RF04: agente de IA com autorização do usuário (e geração da orientação)
+
+**O que foi feito**
+- Serviço `services/ai` (Spring Boot + **Spring AI**), registrado no Consul como `ai`, exposto pelo gateway em
+  `/api/ai/**` com sessão obrigatória.
+- **LLM segregada**: a interface `Llm` é a única porta para a IA generativa; o adaptador `SpringAiLlm` chama o Spring AI
+  `ChatClient`; provedor Gemini pelo starter `spring-ai-starter-model-google-genai`; modelo por `AI_MODEL`. Sem chave,
+  entra `LlmIndisponivel` e o serviço responde com fallback (sobe em clone limpo).
+- `POST /api/ai/orientacao` (RF03, geração): perfil + recomendações (com `origem`) + trechos dos documentos → orientação.
+- `POST /api/ai/agente` (RF04): agente com ferramentas `listar_recomendacoes`, `listar_matriculas` e
+  `solicitar_treinamento`. **Autorização explícita** (`autorizado: true`); sem ela nada é lido nem executado.
+  **Token relay**: cada ferramenta chama o core com a credencial do próprio usuário, então o agente só faz o que o
+  usuário faria (dono do recurso e papel são decididos pelo core — RNF03).
+- Painel "Orientação de estudo" no dashboard: campo de interesse, orientação gerada, pedido ao assistente e a caixa de
+  autorização.
+
+**Por quê**
+- *Spring AI só para chamar a LLM*: a recuperação (dado) fica no Python; o Spring AI entra onde é a ferramenta certa
+  (tool calling e `ChatClient`).
+- *Autorização por credencial repassada*: o agente não tem credencial própria nem acesso a banco; a permissão é a do
+  usuário, a cada chamada.
+- *Ação que muda estado só com autorização*: `solicitar_treinamento` não existe para o agente sem o "autorizo".
+- *Sem LLM o serviço responde*: orientação e agente têm fallback determinístico com os mesmos dados — a aplicação
+  nunca depende da disponibilidade do fornecedor para funcionar.
+
+**Onde olhar**: `services/ai/src/main/java/com/example/ai/` (`llm/`, `orientacao/`, `agente/`, `core/`, `AiSemChaveEnvironmentPostProcessor`),
+`client/src/components/features/AssistentePanel.tsx`, testes `OrientacaoServiceTest`, `AgenteServiceTest`, `AiApplicationTests`.
+
+### h) Limitações
+
+| Limitação | Impacto | O que faria para resolver |
+|---|---|---|
+| **Agente**: a escolha de ferramentas é determinística (o serviço decide pelo texto do pedido e já consulta as de leitura), e a LLM escreve a resposta com esse resultado | Não é o agente planejando chamadas em vários passos; o efeito prático é o mesmo nos pedidos cobertos, mas um pedido fora dos padrões não dispara ferramenta | Deixar a LLM escolher as ferramentas (`ChatClient.tools`) com limite de passos e auditoria por chamada |
+| **Dados vão a um fornecedor externo (Gemini)**: a orientação envia plano, nº de cursos concluídos, títulos e motivos; o agente, com autorização, envia recomendações e matrículas (títulos e status) | RNF03: dado de aprendizagem sai da empresa; nome, e-mail e notas **não** são enviados | Registrar a política de uso no consentimento; para dados sensíveis, provedor local (Ollama) trocando só o starter |
+| **Modelo do Gemini depende da conta**: `gemini-2.5-*` é recusado para contas novas (404) | Padrão adotado: `gemini-3.8-flash` (nome indicado pela própria API em 12/2026) | `AI_MODEL` no `.env`; confira os nomes aceitos em ai.google.dev/gemini-api/docs/models |
+| **Latência e custo por pedido**: cada orientação/agente é uma chamada à LLM (segundos) | Não entra no caminho de matrícula nem conclusão; é chamado só quando o aluno pede | Cache por perfil e limite de pedidos por aluno |
+| Entrega é **pelo menos uma vez** (outbox) | Uma mensagem pode repetir se o processo cair entre o envio e a marcação | Consumidores já são idempotentes; se precisar de exatamente uma vez, deduplicar por `eventId` no consumidor |
+| `alunos-page` no teste de carga ficou mais lento que no Desafio 1 (p95 5 s contra 413 ms), **sem causa isolada** | Não afeta a recomendação (RNF01), mas é uma regressão a entender | Rodar o cenário isolado com o ML/Rabbit/Consul parados para separar "CPU dividida" de "custo por requisição" |
+| `springdoc.cache.disabled=true` | O OpenAPI é regerado a cada consulta (só importa para quem abre o Swagger) | Deixar ligado só em perfil de desenvolvimento |
+| Consul em modo `dev` (um nó, sem persistência) | Suficiente para a prática; não é produção | Cluster de 3 nós em produção |
+| SQLite no serviço de ML | Limite de escrita concorrente; adequado a sinais e status de treino | Trocar o URL (`ML_DATABASE_URL`) por Postgres — as consultas são SQLAlchemy e não mudam |
+| Segredos de desenvolvimento como padrão no Compose | `docker compose up --build` funciona num clone limpo, mas com valores conhecidos | Em outro ambiente, definir as variáveis do `.env.example` |
+| Busca por título é `LIKE` sem índice de texto | Rápida para 8 mil cursos; não escala para milhões | `tsvector`/trigram se o catálogo crescer |
+| Sem revogação de sessão | O JWT vale até expirar (8 h); logout só apaga o cookie no navegador | Lista de revogação ou tokens de vida curta com refresh |
+| Recomendação por conteúdo depende de `skills`/`categoria` do dataset | Cursos sem esses campos (grande parte do bloco FutureLearn) só aparecem por rating | Enriquecer o catálogo (resumos, ementas) — inclui o que o RAG traria |
+| `docker compose up --build` falha se a porta 5433 (ou 5672/8500/8000) estiver ocupada no host | Na máquina de um dos integrantes outra instância usa a 5433 | Parar o outro serviço ou trocar o mapeamento de porta |
+
+### i) Considerações finais
+
+- **A decisão central se sustenta nos requisitos, não na moda**: o monólito modular híbrido mantém a atomicidade do
+  negócio (uma transação local) e abre fronteira só onde RNF04 exige — e o ML provou merecer a fronteira: linguagem,
+  banco e ciclo de vida próprios, com fallback que o torna não-crítico para o core.
+- **A evidência confirma a plausibilidade**: RNF01 medido com p95 de 254 ms (suíte) e 144 ms (cenário isolado) a 300 VUs;
+  RNF02 demonstrado com o RabbitMQ parado (operações seguem, eventos saem depois).
+- **O que aprendemos**: (1) medir pela posição na tela, não pelo DOM — o seletor de estrelas passou em teste e estava
+  invertido para o usuário; (2) uma validação de carga que não confere o caminho mede outra coisa — o harness subia sem o
+  ML e teria medido o fallback; (3) declarações de fila têm de concordar entre serviços (erro 406 do RabbitMQ).
+- **A IA entrou sem desfazer a decisão**: RAG e agente chegaram como um serviço a mais no limite "IA", com contrato
+  próprio (REST com credencial do usuário) — o core não mudou de forma, só ganhou um parâmetro (`interesse`) e um campo
+  (`origem`) na recomendação. É o RNF04 acontecendo.
+- **O que fica para a próxima etapa**: o agente escolher as ferramentas pela própria LLM, a regressão de `alunos-page`,
+  e a troca do SQLite do ML por Postgres se o volume de sinais crescer.
+
+### Checklist de entregas da AF
+
+| Entrega | Situação |
+|---|---|
+| Vídeo de 20 min, "não listado" no YouTube, câmera aberta, todos apresentam arquitetura + o próprio código | a gravar — roteiro em [Roteiro da apresentação](#roteiro-da-apresentação-sequência-obrigatória-da-af) |
+| Commits via branch, pull request e merge aprovado pelo tech lead | **pendente**: o trabalho desta etapa ainda não foi commitado; cada integrante deve abrir a própria branch com os commits dos seus requisitos |
+| README com a arquitetura completa no padrão C4 | este README (níveis 1, 2 e 3; fontes PlantUML em `docs/arquitetura/c4/`) |
+| Implementação em Spring Boot, **Spring AI** e FastAPI | Spring Boot (core, gateway, `ai`), Spring AI (`services/ai`), FastAPI (`course-ml`) |
+| Aplicação com front e back-end rodando com um único comando | `docker compose up --build` — validado em cópia limpa do repositório, sem o `.env` da raiz (ver abaixo) |
+| Cada integrante com 2 requisitos implementados | 6 de 6 implementados (ver [Divisão de requisitos](#divisão-de-requisitos-por-integrante--2-por-integrante)) |
+
+### Como executar e validar
+
+> [!WARNING]
+> O schema mudou (Flyway). Uma vez, antes de subir o Desafio 2: `docker compose down -v` — a base anterior não é
+> convertida.
+
+```bash
+docker compose up --build
+```
+
+É o único comando necessário (exigência da AF): sobre **todos** os serviços — postgres, rabbitmq, consul, api,
+course-ml, ai, gateway e client — na ordem de dependência (o gateway só sobe com api e course-ml saudáveis). Funciona em
+clone limpo, sem criar nenhum arquivo antes: os `.env` são opcionais e os valores de desenvolvimento são o padrão.
+
+| Onde | Endereço | Observação |
+|---|---|---|
+| Aplicação | http://localhost:5173 | Cadastre-se e use |
+| Gateway | http://localhost:8000/api | Entrada pública da API |
+| Swagger (core) | http://localhost:8000/api/swagger | com sessão ativa |
+| Swagger (ML) | http://localhost:8000/api/ml/docs | só administrador |
+| RabbitMQ | http://localhost:15672 | usuário/senha `gamificacao` (ou os do `.env`) |
+| Consul | http://localhost:8500/ui | |
+
+**IA generativa (Gemini):** coloque a chave do AI Studio em `GEMINI_API_KEY` (no `.env` da raiz, que fica fora do git).
+Sem a chave, o serviço `ai` sobe e a orientação/assistente respondem com o resumo fixo (`geradoPorLlm = false`). O modelo
+vem de `AI_MODEL` (padrão `gemini-3.8-flash`; os `gemini-2.5-*` são recusados para contas novas).
+
+**Administrador (RBAC):** defina `ADMIN_EMAIL` e `ADMIN_PASSWORD` (12+ caracteres) no `.env` da raiz para que ele seja
+criado na primeira subida; sem isso, nenhum administrador existe e `GET /alunos` e `/api/ml/**` ficam inacessíveis.
+Para outro ambiente, copie `.env.example` para `.env` e troque os segredos — em branco, valem os de desenvolvimento.
+
+> [!WARNING]
+> O schema mudou (Flyway) em relação ao Desafio 1. Se a base é antiga, rode uma vez `docker compose down -v` antes.
+
+| Verificação | Comando | Resultado obtido |
+|---|---|---|
+| Core: testes, PMD, CPD, JaCoCo (≥ 60%) | `cd api && mvn verify` | 137 testes, build com sucesso (inclui `OutboxIntegrationTest`, com RabbitMQ real via Testcontainers) |
+| Gateway | `cd services/gateway && mvn test` | 31 testes (inclui RBAC da rota do ML, Swagger pela borda e a rota do serviço de IA) |
+| AI | `cd services/ai && mvn test` | 21 testes (o serviço sobe sem chave de LLM) |
+| Course-ML | `cd services/course-ml && uv run pytest && uv run ruff check app tests` | 102 testes (inclui RAG), lint limpo |
+| Dependências do ML | `cd services/course-ml && uv export --format requirements.txt --no-dev --no-emit-project --no-hashes > requirements.txt` | rode após qualquer mudança no `pyproject.toml` |
+| Client | `cd client && npm run build` | build sem erros de tipo |
+| Carga | `DESAFIO=2 ./tools/loadtest/run-loadtest.sh` | cenário `recomendacoes` (300 VUs, 75 s): **20.520 req, p95 254 ms, 0% de falhas** — detalhe abaixo |
+
+**Ponta a ponta conferida pela borda** (`http://localhost:8000/api`, com cookie): sem sessão → `401`; cadastro →
+`201` + `Set-Cookie HttpOnly`; catálogo, categorias, detalhe e sinal de acesso; matrícula por `cursoId` (`201`,
+repetida → `422`); recomendação devolvida pelo ML ("Parecido com cursos que você cursou"); conclusão com
+avaliação → 3 cursos bônus reais do catálogo; aluno comum em `GET /alunos` → `403`, administrador → `200`;
+solicitação de treinamento → `202 QUEUED` e, pelo RabbitMQ, `DONE` com as métricas do modelo em ~2 s; logout →
+cookie expirado.
+
+**Service discovery e outbox conferidos na pilha:** `consul catalog services` lista `course-ml`, `gamificacao` e
+`gateway`; `GET /api/ml/health` responde `200` para o administrador e `403` para o aluno. Com o container do
+RabbitMQ **parado**, matrícula (`201`), treinamento (`202`) e acesso a curso (`204`) seguiram normalmente e os três
+eventos ficaram na `eventos_outbox` como pendentes; com o broker de volta, `Outbox: 3 eventos publicados` apareceu
+em ~6 s e o treinamento chegou a `DONE`.
+
 ## 🔌 Mapeamento de Portas e Serviços
 
 | Serviço | Nome do Container | Porta no Container | Porta no Host (Localhost) | Descrição |
 | :--- | :--- | :---: | :---: | :--- |
-| **API** | `devops_api` | `8080` | `8080` | Servidor REST Spring Boot |
+| **API Gateway** | `devops_gateway` | `8080` | `8000` | Ponto de entrada público (`/api/**`), JWT |
+| **API** | `devops_api` | `8080` | `8080` | Core — Monólito Modular (Spring Boot) |
+| **Course-ML** | `devops_course_ml` | `8000` | — | Serviço de ML (FastAPI); só a rede interna do Compose o alcança |
+| **RabbitMQ** | `devops_rabbitmq` | `5672` / `15672` | `5672` / `15672` | Broker AMQP / UI de administração |
+| **Consul** | `devops_consul` | `8500` | `8500` | Service discovery (UI em `/ui`) |
 | **API (Debug)** | `devops_api` | `5005` | `5005` | Porta para Remote Debugging JVM |
 | **Client** | `devops_client` | `5173` | `5173` | Servidor de desenvolvimento Vite |
 | **PostgreSQL** | `devops_postgres` | `5432` | **`5433`** | Banco de dados (*Atenção à porta 5433 no host*) |
@@ -332,18 +1362,25 @@ git checkout -b nome-da-branch
 
 ## ⚙ Configuração de Variáveis de Ambiente
 
-Antes de iniciar os containers ou a compilação, crie os arquivos de ambiente baseando-se nos exemplos:
+Os arquivos de ambiente são **opcionais**: `docker compose up --build` funciona sem eles (os padrões são os valores de
+desenvolvimento). Crie-os a partir dos exemplos quando quiser trocar algum valor.
+
+> [!IMPORTANT]
+> O **`.env` na raiz** (modelo: `.env.example`) é lido pelo Docker Compose para `JWT_SECRET`,
+> `RABBITMQ_USER`/`RABBITMQ_PASSWORD`, `ML_INTERNAL_KEY` e `ADMIN_EMAIL`/`ADMIN_PASSWORD`. O `JWT_SECRET` tem de ser o
+> mesmo para o gateway e o core — o Compose injeta a mesma variável nos dois. Os valores padrão são de
+> **desenvolvimento**; em outro ambiente, substitua.
 
 ### Linux / macOS / Git Bash:
 ```bash
-cp .env.client.api.example .env.client.api
-cp .env.client.client.example .env.client.client
+cp .env.api.example .env.api          # opcional
+cp .env.client.example .env.client    # opcional
 ```
 
 ### Windows (PowerShell):
 ```powershell
-Copy-Item .env.api.example .env.api
-Copy-Item .env.client.example .env.client
+Copy-Item .env.api.example .env.api          # opcional
+Copy-Item .env.client.example .env.client    # opcional
 ```
 
 ### Conteúdo padrão dos arquivos:
@@ -361,13 +1398,24 @@ Copy-Item .env.client.example .env.client
   VITE_API_URL=http://localhost:8080
   ```
 
+- **`.env`** (raiz — Desafio 2):
+  ```env
+  JWT_SECRET=<aleatório com 32+ bytes: openssl rand -base64 48>
+  RABBITMQ_USER=gamificacao
+  RABBITMQ_PASSWORD=<senha>
+  ML_INTERNAL_KEY=<chave compartilhada entre core e course-ml>
+  ADMIN_EMAIL=admin@gamificacao.local
+  ADMIN_PASSWORD=<12+ caracteres>
+  ```
+
 ---
 
 ## 🐳 Como Executar e Compilar via Docker (Recomendado)
 
 ### Subindo o Ambiente Completo
 
-Para construir as imagens e iniciar todos os serviços (Postgres, API e Client) em segundo plano:
+Para construir as imagens e iniciar **todos** os serviços (Postgres, RabbitMQ, Consul, API, course-ML, Gateway e
+Client) em segundo plano — é o único comando de que a aplicação precisa:
 
 ```bash
 docker compose up -d --build
@@ -375,7 +1423,9 @@ docker compose up -d --build
 
 Após a inicialização:
 - **Frontend**: [http://localhost:5173](http://localhost:5173)
-- **API Health Check**: [http://localhost:8080/health](http://localhost:8080/health)
+- **Gateway (API pública)**: [http://localhost:8000/api](http://localhost:8000/api) — Swagger em [/api/swagger](http://localhost:8000/api/swagger)
+- **API Health Check** (rede interna): [http://localhost:8080/health](http://localhost:8080/health)
+- **RabbitMQ**: [http://localhost:15672](http://localhost:15672) · **Consul**: [http://localhost:8500/ui](http://localhost:8500/ui)
 - **PostgreSQL**: `localhost:5433`
 
 ---
@@ -690,194 +1740,110 @@ Se for a primeira vez configurando o PostgreSQL no IntelliJ, haverá uma mensage
 
 ## 📡 Endpoints da API e Exemplos de Uso
 
-A API REST roda na porta **`8080`**. Abaixo estão os endpoints disponíveis e como testá-los:
+A API é alcançada pelo **gateway** (`http://localhost:8000/api`), que remove o prefixo `/api` e repassa ao core (porta `8080`, rede interna). Toda chamada, exceto cadastro, login e logout, exige sessão: cookie `gamificacao_token` (navegador) ou header `Authorization: Bearer <token>` (cURL, k6). Veja [Sessão e token](#sessão-e-token-como-o-jwt-atravessa-a-borda).
 
-### 1. Health Check
-Verifica se a aplicação está online.
-- **Método**: `GET`
-- **URL**: `http://localhost:8080/health`
-- **Exemplo via cURL**:
-  ```bash
-  curl -X GET http://localhost:8080/health
-  ```
-- **Resposta esperada**:
-  ```json
-  {
-    "message": "OK"
-  }
-  ```
+### Visão geral
 
----
+| Método | Rota (via gateway) | Acesso | Descrição |
+|---|---|---|---|
+| POST | `/api/alunos` | público | Cadastro; devolve o aluno + token e grava o cookie |
+| POST | `/api/login` | público | Login; idem |
+| POST | `/api/logout` | público | Apaga o cookie de sessão |
+| GET | `/api/alunos?pagina=&tamanho=` | **ADMIN** | Listagem paginada de alunos |
+| GET | `/api/alunos/{id}` · `/api/alunos/ra/{ra}` | autenticado | Consulta de aluno |
+| GET | `/api/cursos?pagina=&tamanho=&categorias=a&categorias=b&semCategoria=true&titulo=texto` | autenticado | Catálogo (filtro "ou" entre categorias; sem categoria; busca por título no servidor) |
+| GET | `/api/cursos/categorias` | autenticado | Todas as categorias do catálogo |
+| GET | `/api/cursos/{id}` | autenticado | Detalhe do curso |
+| POST | `/api/cursos/{id}/acessos` | autenticado | Sinal "abriu os detalhes" para o recomendador (204) |
+| POST | `/api/alunos/{id}/matriculas` | dono ou ADMIN | Matrícula por `cursoId` (201; repetida → 422) |
+| GET | `/api/alunos/{id}/matriculas` | dono ou ADMIN | Matrículas do aluno |
+| PATCH | `/api/alunos/{id}/matriculas/{mid}/conclusao` | dono ou ADMIN | Conclusão com nota final e avaliação opcional (1–5) |
+| DELETE | `/api/alunos/{id}/matriculas/{mid}` | dono ou ADMIN | Desistência / remoção do histórico |
+| GET | `/api/alunos/{id}/recomendacoes?limit=6` | dono ou ADMIN | Recomendações (limite máx. 100) |
+| POST | `/api/alunos/{id}/treinamentos` | dono ou ADMIN | Solicita treinamento do modelo (202) |
+| GET | `/api/alunos/{id}/treinamentos` | dono ou ADMIN | Andamento das solicitações |
+| GET | `/api/alunos/{id}/vouchers` · `/conquistas` | dono ou ADMIN | Vouchers e conquistas |
+| GET | `/api/ranking?top=20` | autenticado | Ranking |
+| GET | `/api/ml/health` | **ADMIN** | Saúde do serviço de ML (via Consul) |
+| POST | `/api/ai/orientacao` | autenticado | Orientação de estudo gerada por IA a partir de RAG + recomendações; corpo `{alunoId, interesse?}` |
+| POST | `/api/ai/agente` | autenticado | Assistente com ferramentas; corpo `{alunoId, pedido, autorizado}` — sem `autorizado: true` nada é lido nem executado |
+| GET | `/health` · `/actuator/health` | público (core) | Health check |
 
-### 2. Cadastro de Aluno
-Registra um novo aluno no banco de dados (plano inicial: `BASICO`, 0 moedas).
-- **Método**: `POST`
-- **URL**: `http://localhost:8080/alunos`
-- **Header**: `Content-Type: application/json`
-- **Body**:
-  ```json
-  {
-    "name": "João da Silva",
-    "email": "joao.silva@email.com",
-    "password": "123456"
-  }
-  ```
-- **Exemplo via cURL**:
-  ```bash
-  curl -X POST http://localhost:8080/alunos \
-    -H "Content-Type: application/json" \
-    -d "{\"name\": \"João da Silva\", \"email\": \"joao.silva@email.com\", \"password\": \"123456\"}"
-  ```
-- **Resposta esperada** (`201 Created`):
-  ```json
-  {
-    "id": "e4f8a32b-9e0f-48d6-b0ad-5b43a9f5d1e2",
-    "name": "João da Silva",
-    "ra": "261234",
-    "plano": "BASICO"
-  }
-  ```
+Serviço de ML, na rede interna (`X-Internal-Key` nos que marcados): `GET /health`, `GET /recommendations/{alunoId}?limit=&exclude=&interesse=`, `GET /rag/busca?q=`, `POST /internal/signals`, `POST /trainings`, `GET /trainings/{jobId}` — detalhes em [Endpoints do serviço de ML](#endpoints-do-serviço-de-ml-course-ml) e no [README do course-ml](services/course-ml/README.md).
 
----
+### Exemplos (cURL, pelo gateway)
 
-### 3. Consulta de Alunos
-- **Por ID**: `GET http://localhost:8080/alunos/{id}`
-- **Por RA**: `GET http://localhost:8080/alunos/ra/{ra}`
-- **Listar todos**: `GET http://localhost:8080/alunos`
+Cookie salvo em `cookies.txt` e reenviado a cada chamada:
 
----
+```bash
+GW=http://localhost:8000/api
 
-### 4. Matrícula em Curso
-Matricula um aluno em um curso (curso criado com status `INICIADO`).
-- **Método**: `POST`
-- **URL**: `http://localhost:8080/alunos/{alunoId}/matriculas`
-- **Body**:
-  ```json
-  {
-    "nomeCurso": "DevOps Essentials"
-  }
-  ```
-- **Resposta esperada** (`201 Created`):
-  ```json
-  {
-    "id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
-    "nomeCurso": "DevOps Essentials",
-    "status": "INICIADO",
-    "notaFinal": 0.0
-  }
-  ```
-- **Listar matrículas do aluno**: `GET http://localhost:8080/alunos/{alunoId}/matriculas`
+# 1) Cadastro (201) — devolve {id, name, ra, plano, moedas, cursosConcluidos, token, papel} e o cookie de sessão
+curl -s -c cookies.txt -H "Content-Type: application/json" \
+  -d '{"name":"João da Silva","email":"joao.silva@email.com","password":"123456"}' \
+  $GW/alunos
+ALUNO_ID=$(curl -s -b cookies.txt $GW/alunos/ra/000001 | sed -n 's/.*"id":"\([^"]*\)".*/\1/p')   # ou o id devolvido acima
 
----
+# 2) Login (200), com o mesmo cookie
+curl -s -c cookies.txt -H "Content-Type: application/json" \
+  -d '{"email":"joao.silva@email.com","password":"123456"}' $GW/login
 
-### 5. Conclusão de Curso (regras BDD de gamificação)
-Conclui uma matrícula aplicando as regras de progressão da planilha `Template_ATDD_Gamificacao.xlsx`:
-- **BDD1** — aluno básico com menos de 11 cursos concluídos e nota > 7.0: libera 3 novos cursos (`INICIADO`) e mantém o plano `BASICO`;
-- **BDD2** — 12º curso concluído com nota > 7.0: plano vira `PREMIUM` e concede 3 cursos, 3 moedas e voucher para projetos reais;
-- **BDD3** — nota ≤ 7.0: curso fica `REPROVADO`, sem liberar cursos e sem progresso no plano.
-- **Método**: `PATCH`
-- **URL**: `http://localhost:8080/alunos/{alunoId}/matriculas/{matriculaId}/conclusao`
-- **Body**:
-  ```json
-  {
-    "notaFinal": 8.5
-  }
-  ```
-- **Exemplo via cURL**:
-  ```bash
-  curl -X PATCH http://localhost:8080/alunos/{alunoId}/matriculas/{matriculaId}/conclusao \
-    -H "Content-Type: application/json" \
-    -d "{\"notaFinal\": 8.5}"
-  ```
-- **Resposta esperada** (`200 OK`, exemplo do BDD1):
-  ```json
-  {
-    "matriculaId": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
-    "nomeCurso": "DevOps Essentials",
-    "status": "CONCLUIDO",
-    "plano": "BASICO",
-    "moedas": 0,
-    "cursosLiberados": [
-      {"id": "...", "nomeCurso": "Curso Liberado 1", "status": "INICIADO", "notaFinal": 0.0},
-      {"id": "...", "nomeCurso": "Curso Liberado 2", "status": "INICIADO", "notaFinal": 0.0},
-      {"id": "...", "nomeCurso": "Curso Liberado 3", "status": "INICIADO", "notaFinal": 0.0}
-    ],
-    "voucher": null
-  }
-  ```
+# 3) Catálogo: Business OU Data Science, 12 por página (200)
+curl -s -b cookies.txt "$GW/cursos?pagina=0&tamanho=12&categorias=Business&categorias=Data%20Science"
+#    cursos que o dataset não classifica
+curl -s -b cookies.txt "$GW/cursos?pagina=0&tamanho=12&semCategoria=true"
+#    busca por título em todo o catálogo
+curl -s -b cookies.txt "$GW/cursos?pagina=0&tamanho=12&titulo=deep%20learning"
 
----
+# 4) Detalhe + sinal de interesse (200 / 204)
+curl -s -b cookies.txt $GW/cursos/5
+curl -s -b cookies.txt -X POST $GW/cursos/5/acessos
 
-### 6. Login
-Valida credenciais comparando a senha do input com o hash **BCrypt** armazenado no cadastro (`passwordEncoder.matches`). Não usa sessão nem token — retorna os dados do aluno quando as credenciais são válidas e `401 Unauthorized` caso contrário (mensagem genérica, sem revelar se o erro foi no email ou na senha).
-- **Método**: `POST`
-- **URL**: `http://localhost:8080/login`
-- **Body**:
-  ```json
-  {
-    "email": "joao.silva@email.com",
-    "password": "123456"
-  }
-  ```
-- **Exemplo via cURL**:
-  ```bash
-  curl -X POST http://localhost:8080/login \
-    -H "Content-Type: application/json" \
-    -d "{\"email\": \"joao.silva@email.com\", \"password\": \"123456\"}"
-  ```
-- **Resposta esperada** (`200 OK`):
-  ```json
-  {
-    "id": "e4f8a32b-9e0f-48d6-b0ad-5b43a9f5d1e2",
-    "name": "João da Silva",
-    "ra": "261234",
-    "plano": "BASICO"
-  }
-  ```
-- **Credenciais inválidas** (`401 Unauthorized`):
-  ```json
-  {
-    "message": "Credenciais invalidas",
-    "status": "UNAUTHORIZED",
-    "path": "/login",
-    "timestamp": "2026-09-15T23:59:00.000Z"
-  }
-  ```
+# 5) Matrícula (201) — {id, cursoId, titulo, categoria, status, notaFinal, avaliacao}
+curl -s -b cookies.txt -H "Content-Type: application/json" -d '{"cursoId":5}' $GW/alunos/$ALUNO_ID/matriculas
+curl -s -b cookies.txt $GW/alunos/$ALUNO_ID/matriculas          # listar
 
----
+# 6) Conclusão (200) — nota > 7 libera 3 cursos bônus recomendados; avaliação opcional
+curl -s -b cookies.txt -X PATCH -H "Content-Type: application/json" \
+  -d '{"notaFinal":9,"avaliacao":4}' $GW/alunos/$ALUNO_ID/matriculas/$MATRICULA_ID/conclusao
 
-### 7. Listar vouchers do aluno
-Retorna os vouchers **persistidos** no banco (do upgrade Premium no 12º curso e das recorrências a cada 12 concluídos), para o painel "Seus vouchers" sobreviver ao refresh da página. Aluno inexistente devolve `404`.
-- **Método**: `GET`
-- **URL**: `http://localhost:8080/alunos/{alunoId}/vouchers`
-- **Exemplo via cURL**:
-  ```bash
-  curl http://localhost:8080/alunos/{alunoId}/vouchers
-  ```
-- **Resposta esperada** (`200 OK`):
-  ```json
-  [
-    {
-      "id": "b1c2...",
-      "nome": "Voucher Projetos Reais",
-      "valorEmReais": 100.0,
-      "descricao": "Voucher para participacao em projetos reais, concedido no upgrade para o plano Premium",
-      "status": "VALIDO",
-      "expiresAt": "2026-09-23T12:00:00"
-    }
-  ]
-  ```
+# 7) Recomendações (200) e treinamento (202) — status avança por evento: QUEUED → RUNNING → DONE
+curl -s -b cookies.txt "$GW/alunos/$ALUNO_ID/recomendacoes?limit=6"
+curl -s -b cookies.txt -X POST $GW/alunos/$ALUNO_ID/treinamentos
+curl -s -b cookies.txt $GW/alunos/$ALUNO_ID/treinamentos
+
+# 8) IA (serviço Spring AI, pela borda): orientação com RAG e assistente autorizado
+curl -s -b cookies.txt -X POST -H "Content-Type: application/json"   -d '{"alunoId":"'$ALUNO_ID'","interesse":"liderar minha primeira equipe"}' $GW/ai/orientacao
+curl -s -b cookies.txt -X POST -H "Content-Type: application/json"   -d '{"alunoId":"'$ALUNO_ID'","pedido":"quais cursos você recomenda?","autorizado":true}' $GW/ai/agente
+#    sem "autorizado": true a resposta pede a autorização e nada é consultado
+
+# 9) Logout (204) — expira o cookie; a próxima chamada protegida responde 401
+curl -s -b cookies.txt -c cookies.txt -X POST $GW/logout
+```
+
+**Sem sessão** → `401`. **Recurso de outro aluno** (sem ser `ADMIN`) → `403`. **Administrador**: entre com `ADMIN_EMAIL`/`ADMIN_PASSWORD` do `.env`; `GET /api/alunos` e `GET /api/ml/health` só respondem a ele.
+
+> Para chamar o core direto (porta `8080`, sem o gateway), retire o prefixo `/api` e envie `Authorization: Bearer <token>` — é o que o harness de carga faz.
+
+A documentação interativa (Swagger UI / OpenAPI) segue no item [8. Documentação interativa](#8-documentação-interativa-swagger-ui--openapi).
 
 ---
 
 ### 8. Documentação interativa (Swagger UI / OpenAPI)
 
-A API gera automaticamente a documentação de todos os endpoints com **SpringDoc OpenAPI** (`springdoc-openapi-starter-webmvc-ui`). Com o backend em execução:
+A API gera a documentação com **SpringDoc OpenAPI**. **Exige sessão**: abra estando logado na aplicação (o cookie de sessão vale para `localhost` em qualquer porta).
 
-- **Swagger UI**: [http://localhost:8080/swagger](http://localhost:8080/swagger) — console interativo para explorar todos os endpoints (parâmetros, schemas e códigos de resposta) e testá-los diretamente do navegador, incluindo os fluxos de matrícula/conclusão das regras BDD e o login.
-- **Especificação OpenAPI 3.1 (JSON)**: [http://localhost:8080/docs](http://localhost:8080/docs) — contrato machine-readable da API, importável em clientes como Postman/Insomnia.
+| O quê | Endereço | Observação |
+|---|---|---|
+| **Swagger UI (recomendado, pelo gateway)** | [http://localhost:8000/api/swagger](http://localhost:8000/api/swagger) | "Try it out" funciona: o documento publica o servidor `/api`, e as chamadas saem pela borda com o cookie. |
+| OpenAPI 3.1 (JSON), pelo gateway | [http://localhost:8000/api/docs](http://localhost:8000/api/docs) | |
+| Swagger UI direto no core | [http://localhost:8080/swagger](http://localhost:8080/swagger) | Só leitura: publicado com servidor `/`, funciona para "Try it out" com a sessão do core. |
+| OpenAPI 3.1 (JSON), direto no core | [http://localhost:8080/docs](http://localhost:8080/docs) | |
 
-Os caminhos são configurados em `api/src/main/resources/application.properties` (`springdoc.swagger-ui.path=/swagger` e `springdoc.api-docs.path=/docs`).
+Como funciona pela borda: `/api/swagger` redireciona para `/api/swagger-ui/index.html` (`SwaggerRedirectFilter` do gateway, depois da segurança — sem sessão a resposta é `401`); os arquivos da interface vão pela rota `core`; a referência absoluta da página (`/docs/swagger-config`) vai pela rota `docs`. As duas rotas enviam o `Host` original e o cabeçalho `X-Gateway-Prefix: /api`, com os quais o core monta a lista de servidores (`OpenApiServersCustomizer`); com `springdoc.cache.disabled=true` o documento reflete a origem de cada acesso (pelo gateway → `/api`; direto → `http://localhost:8080`).
+
+Os caminhos no core são configurados em `api/src/main/resources/application.properties` (`springdoc.swagger-ui.path=/swagger`, `springdoc.api-docs.path=/docs`).
+
 ---
 
 ## 🧪 Metodologia ATDD — Passo a Passo dos TDDs
@@ -976,52 +1942,58 @@ Cada teste carrega em javadoc o cenário Given/When/Then correspondente, e cada 
 
 ```text
 Pratica5-DevOps/
-├── .env.api.example             # Template de variáveis de ambiente da API
-├── .env.client.example          # Template de variáveis de ambiente do Frontend
-├── docker-compose.yaml          # Orquestração: api, client, postgres + perfil `loadtest` (k6)
-├── README.md                    # Documentação principal + registro arquitetural do B1
+├── .env.example / .env          # Variáveis compartilhadas (JWT, RabbitMQ, ML, admin) — lidas pelo Compose
+├── .env.api(.example) / .env.client(.example)
+├── docker-compose.yaml          # api, gateway, course-ml, ai, client, postgres, rabbitmq, consul + perfil `loadtest`
+├── README.md                    # Documentação + registro arquitetural (Desafios 1 e 2)
 │
-├── api/                         # Backend em Spring Boot — Monólito Modular (Spring Modulith)
-│   ├── dockerfile               # Multi-stage Dockerfile (dev, builder, prod)
-│   ├── pom.xml                  # Gerenciador de dependências Maven
-│   ├── mvnw / mvnw.cmd          # Maven Wrapper (Linux / Windows)
+├── api/                         # Core — Monólito Modular (Spring Boot 4.1, Spring Modulith)
+│   ├── dockerfile               # Multi-stage (dev, builder, prod)
+│   ├── pom.xml                  # web, JPA, security + resource-server (JWT), AMQP (RabbitMQ), Flyway
 │   └── src/
 │       ├── main/java/com/example/gamificacao/grupo_7/
-│       │   ├── Application.java, SecurityConfig, GlobalExceptionHandler, HealthController
-│       │   ├── aluno/           # Módulo: cadastro, consulta e login (RA na raiz = API pública)
-│       │   ├── matricula/       # Módulo: matrícula/conclusão + CursoConcluidoEvent (API pública)
-│       │   ├── voucher/         # Módulo: vouchers como recompensa
-│       │   ├── progressao/      # Módulo: regras puras de progressão (sem infra)
-│       │   ├── ranking/         # RF01: read model consumidor do evento
-│       │   ├── conquistas/      # RF02: catálogo/concessão consumidora do evento
-│       │   └── shared/          # Tipos compartilhados (Plano, CursoStatus, BusinessException)
-│       │       # Cada módulo: service/ controller/ model/ repository/ dto/ mapper/ internos
-│       ├── main/resources/application.properties  # VT + pool 50 declarados (arquitetura da API)
-│       └── test/                # Unit (Mockito) + integração (Testcontainers) + ModularityTests
+│       │   ├── Application, SecurityConfig, AlunoOwnershipInterceptor, ConsulCatalog, TokenResolver
+│       │   ├── aluno/           # Módulo: cadastro, login/logout, admin inicial
+│       │   ├── catalogo/        # Módulo: catálogo de cursos (interface nomeada `cursos`)
+│       │   ├── matricula/       # Módulo: matrícula/conclusão/recompensas + eventos de domínio
+│       │   ├── recomendacao/    # Módulo: fontes de recomendação (ML, rating) e treinamentos
+│       │   ├── eventos/         # Módulo: outbox + ponte com o RabbitMQ (único que fala com o broker)
+│       │   ├── voucher/ progressao/ ranking/ conquistas/   # do Desafio 1
+│       │   └── shared/          # Plano, CursoStatus, Papel, JwtIssuer, SessaoCookie, ConsulCatalog, EventoExterno
+│       ├── main/resources/
+│       │   ├── application.properties
+│       │   └── db/migration/    # Flyway: V1 baseline, V2 catálogo, V3 outbox
+│       └── test/                # Unit (Mockito) + integração (Testcontainers: PostgreSQL e RabbitMQ) + ModularityTests
 │
-├── client/                      # Frontend em React + Vite + TypeScript
-│   ├── dockerfile               # Multi-stage Dockerfile (deps, dev, build, production)
-│   ├── package.json             # Dependências e scripts npm
-│   ├── tsconfig.json / vite.config.ts
+├── services/
+│   ├── gateway/                 # API Gateway — Spring Cloud Gateway, JWT + RBAC, Consul
+│   │   └── src/… + dockerfile + README.md
+│   └── course-ml/               # Serviço de ML — FastAPI + scikit-learn, pandas, SQLAlchemy, aio-pika
+│       ├── pyproject.toml + uv.lock + requirements.txt
+│       ├── app/{api,domain,infra}/   # rotas, recomendação/treino (puro), RabbitMQ, banco, modelo, Consul
+│       ├── data/Online_Courses.csv   # dataset (fonte única do catálogo)
+│       ├── data/documentos/*.md      # documentos institucionais (RAG): trilhas e política de treinamento
+│       ├── tests/ + dockerfile + README.md
+│
+│   ├── ai/                      # Serviço de IA — Spring Boot + Spring AI (Gemini)
+│   │   └── src/main/java/com/example/ai/{llm,orientacao,agente,core,ml}/   # porta Llm, orientação, agente, clientes
+│
+├── client/                      # Frontend — React 19 + Vite + TypeScript
 │   └── src/
-│       ├── components/ui/       # Modal, ConfirmModal, RewardModal, Icon
-│       ├── components/features/ # Home, Register, Login, Dashboard + painéis (Ranking, Conquistas...)
-│       ├── hooks/               # useAuth, useMatriculas, useVouchers, useConquistas, useRanking, usePage
-│       ├── context/AuthContext.tsx  # Sessão como fonte única de verdade
-│       └── services/api.ts      # Camada de API tipada
+│       ├── components/ui/       # Modal, ConfirmModal, RewardModal, StarRating, Pagination, Icon
+│       ├── components/features/ # Home, Register, Login, Dashboard, Catalog (+CourseCard/Modal), painéis
+│       ├── hooks/               # useMatriculas, useCursos, useRecomendacoes, useTreinamentos, …
+│       ├── context/AuthContext.tsx  # Sessão (cookie HttpOnly; aqui só o marcador e o perfil)
+│       └── services/api.ts      # Camada de API tipada (todas as chamadas em /api)
 │
 ├── tools/
-│   └── loadtest/                # 🧪 Harness de carga k6 — ver README próprio (runbook completo)
-│       ├── README.md            # Como rodar, higiene de disco, limpar ambiente, Docker 29.x
-│       ├── suite.ts + config.ts # Suíte única (5 cenários por taxa-alvo, ramping-arrival-rate)
-│       ├── login|dashboard|ranking|write-flow|alunos-page.ts
-│       ├── seed.sql             # 10k alunos determinísticos (BCrypt real p/ login)
-│       └── run-loadtest.sh      # Wrapper: verificação VT, JFR, coleta de evidências
+│   ├── build-catalog.py         # Gera V2__catalogo.sql a partir do dataset
+│   └── loadtest/                # Harness de carga k6 — ver README próprio
+│       ├── suite.ts + config.ts # Suíte (5 cenários por taxa-alvo + recomendacoes) ou CENARIO=<nome>
+│       ├── seed.sql             # 10k alunos + admin de carga; NÃO toca no catálogo
+│       └── run-loadtest.sh      # Wrapper: ambiente, seed, verificação VT, evidências
 │
-└── docs/
-    └── arquitetura/
-        ├── README.md            # Stub → registro vive no README raiz
-        └── evidencias/desafio1/ # Evidências finais + pumls antes/depois (índice no README raiz)
+└── docs/arquitetura/evidencias/ # desafio1/ e desafio2/ (final/ e recomendacoes/)
 ```
 
 ---
@@ -1032,7 +2004,7 @@ Pratica5-DevOps/
 | :--- | :--- | :--- |
 | **Erro ao conectar no Postgres pelo IntelliJ na porta 5432** | O container expõe a porta `5433` no host, e não `5432`. | Mude a porta na tela de conexão do IntelliJ para **`5433`**. |
 | **A API local não conecta ao banco de dados** | A variável `DATABASE_URL` não está configurada e tenta conectar em `postgres:5432`. | Configure a variável de ambiente: `DATABASE_URL=jdbc:postgresql://localhost:5433/devops`. |
-| **Docker Compose falha com aviso sobre `.env.api` ou `.env.client`** | Os arquivos `.env.api` e `.env.client` ainda não foram criados. | Execute `cp .env.api.example .env.api` e `cp .env.client.example .env.client`. |
+| **`docker compose up --build` falha com "port is already allocated"** | Outro serviço do host usa uma porta publicada (5433 do Postgres, 5672/15672 do RabbitMQ, 8500 do Consul, 8000 do gateway, 8080 da API, 5173 do client) | Pare o outro serviço ou troque o mapeamento no `docker-compose.yaml`. Os `.env` são opcionais: sem eles valem os valores de desenvolvimento. |
 | **Porta 8080 ou 5173 já em uso** | Outro serviço ou aplicação local está rodando nestas portas. | Finalize o processo conflitante ou altere a porta mapeada no `docker-compose.yaml`. |
 | **IntelliSense/imports em vermelho no IntelliJ** | O arquivo `api/pom.xml` não foi importado como projeto Maven. | Clique com o botão direito em `api/pom.xml` e selecione **Add as Maven Project** (ou **Maven ➔ Reload Project**). |
 | **Resetar completamente o banco de dados** | Deseja apagar todas as tabelas e dados armazenados no volume Docker. | Execute `docker compose down -v` e em seguida `docker compose up -d`. |

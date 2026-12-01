@@ -6,7 +6,8 @@ import {
 
 /**
  * Estado e acoes do painel de matriculas (AC1): carregamento inicial com
- * cancelamento, matricular/concluir/desistir e os modais de resultado
+ * cancelamento, matricular (por cursoId do catalogo)/concluir (nota + avaliacao
+ * opcional 1-5)/desistir e os modais de resultado
  * (reprovacao), recompensa (aprovacao) e confirmacao de desistencia.
  * Extraido do Dashboard, que antes concentrava 7 useStates e 4 handlers.
  */
@@ -47,21 +48,22 @@ export function useMatriculas(alunoId: string | undefined, onDadosAtualizados: (
     return () => { cancelado = true }
   }, [alunoId])
 
-  const matricularEmCurso = useCallback(async (nomeCurso: string) => {
-    if (!alunoId || !nomeCurso) return
+  const matricularEmCurso = useCallback(async (cursoId: number) => {
+    if (!alunoId) return
     setErro('')
     try {
       setEnviando(true)
-      await matricular(alunoId, nomeCurso)
+      await matricular(alunoId, cursoId)
       await carregar()
+      onDadosAtualizados()
     } catch (error) {
       setErro(error instanceof Error ? error.message : 'Não foi possível criar a matrícula.')
     } finally {
       setEnviando(false)
     }
-  }, [alunoId, carregar])
+  }, [alunoId, carregar, onDadosAtualizados])
 
-  const concluir = useCallback(async (matriculaId: string, notaTexto: string) => {
+  const concluir = useCallback(async (matriculaId: string, notaTexto: string, avaliacao?: number) => {
     if (!alunoId) return
     setErro('')
     setResultado(null)
@@ -71,10 +73,14 @@ export function useMatriculas(alunoId: string | undefined, onDadosAtualizados: (
       setErro('Informe uma nota entre 0 e 10.')
       return
     }
+    if (avaliacao !== undefined && (!Number.isInteger(avaliacao) || avaliacao < 1 || avaliacao > 5)) {
+      setErro('A avaliação deve ser de 1 a 5 estrelas.')
+      return
+    }
 
     try {
       setEnviando(true)
-      const resposta = await concluirCurso(alunoId, matriculaId, notaFinal)
+      const resposta = await concluirCurso(alunoId, matriculaId, notaFinal, avaliacao)
       if (resposta.status === 'CONCLUIDO') {
         setRecompensa(resposta)
       } else {

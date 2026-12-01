@@ -32,9 +32,8 @@ public class LoginFlowIntegrationTest extends AbstractIntegrationTest {
 
     @BeforeEach
     void setUp(){
-        this.client = RestClient.builder()
-                .baseUrl("http://localhost:" + this.port)
-                .build();
+        AutenticacaoDeTeste.limpa();
+        this.client = AutenticacaoDeTeste.cliente("http://localhost:" + this.port).build();
     }
 
     private AlunoResponseDTO criaAluno(String email, String senha){

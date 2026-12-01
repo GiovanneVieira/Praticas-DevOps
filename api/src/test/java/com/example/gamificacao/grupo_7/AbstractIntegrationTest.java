@@ -17,6 +17,10 @@ public abstract class AbstractIntegrationTest {
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.username", POSTGRES::getUsername);
         registry.add("spring.datasource.password", POSTGRES::getPassword);
+        // Varios contextos de Spring ficam em cache na mesma JVM (cada classe
+        // com propriedades proprias abre um): pools pequenos nao esgotam as
+        // conexoes do Postgres de teste.
+        registry.add("spring.datasource.hikari.maximum-pool-size", () -> "5");
     }
 
 }

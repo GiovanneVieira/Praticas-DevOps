@@ -1,10 +1,13 @@
 package com.example.gamificacao.grupo_7.matricula.service;
 
+import com.example.gamificacao.grupo_7.matricula.MatriculaCriadaEvent;
 import com.example.gamificacao.grupo_7.matricula.repository.MatriculaRepository;
 import com.example.gamificacao.grupo_7.matricula.mapper.MatriculaMapper;
 import com.example.gamificacao.grupo_7.matricula.model.Matricula;
-import com.example.gamificacao.grupo_7.matricula.mapper.CursoMapper;
-import com.example.gamificacao.grupo_7.matricula.model.Curso;
+import com.example.gamificacao.grupo_7.catalogo.Curso;
+import com.example.gamificacao.grupo_7.catalogo.service.CursoService;
+import com.example.gamificacao.grupo_7.recomendacao.CursoRecomendadoDTO;
+import com.example.gamificacao.grupo_7.recomendacao.service.RecomendacaoService;
 import com.example.gamificacao.grupo_7.shared.CursoStatus;
 import com.example.gamificacao.grupo_7.shared.Plano;
 import com.example.gamificacao.grupo_7.voucher.VoucherStatus;
@@ -20,11 +23,15 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
@@ -37,11 +44,15 @@ public class RecompensasServiceTest {
     @Mock
     AlunoRepository alunoRepository;
     @Mock
-    CursoMapper cursoMapper;
+    CursoService cursoService;
+    @Mock
+    RecomendacaoService recomendacaoService;
     @Mock
     VoucherMapper voucherMapper;
     @Mock
     MatriculaMapper matriculaMapper;
+    @Mock
+    ApplicationEventPublisher eventPublisher;
 
     @InjectMocks
     RecompensasService recompensasService;
@@ -58,14 +69,18 @@ public class RecompensasServiceTest {
                 .build();
     }
 
-    private void stubCriacaoDeMatriculas(Aluno aluno){
-        when(this.cursoMapper.buildEntity(anyString(), anyDouble()))
-                .thenAnswer(inv -> Curso.builder()
-                        .id(UUID.randomUUID())
-                        .name(inv.getArgument(0, String.class))
-                        .status(CursoStatus.INICIADO)
-                        .notaFinal(0.0)
-                        .build());
+    /** Catalogo com tres cursos; o recomendador devolve os tres primeiros ids. */
+    private void stubRecomendacao(Aluno aluno){
+        when(this.matriculaRepository.findCursoIdsByAlunoId(aluno.getId())).thenReturn(List.of(100L));
+        when(this.recomendacaoService.recomendarPara(eq(aluno.getId()), eq(3), eq(Set.of(100L)), isNull()))
+                .thenReturn(List.of(
+                        new CursoRecomendadoDTO(1L, "Curso 1", "Data Science", 4.9, "motivo", "rating"),
+                        new CursoRecomendadoDTO(2L, "Curso 2", "Business", 4.8, "motivo", "rating"),
+                        new CursoRecomendadoDTO(3L, "Curso 3", "Tech", 4.7, "motivo", "rating")));
+        when(this.cursoService.buscarPorIds(List.of(1L, 2L, 3L))).thenReturn(Map.of(
+                1L, Curso.builder().id(1L).titulo("Curso 1").build(),
+                2L, Curso.builder().id(2L).titulo("Curso 2").build(),
+                3L, Curso.builder().id(3L).titulo("Curso 3").build()));
         when(this.matriculaMapper.toEntity(eq(aluno), any(Curso.class)))
                 .thenAnswer(inv -> Matricula.builder()
                         .id(UUID.randomUUID())
@@ -81,22 +96,46 @@ public class RecompensasServiceTest {
      * Entao o sistema deve liberar o acesso a 3 novos cursos
      * E manter a assinatura no plano basico
      *
-     * Verifica: 3 matriculas criadas com status INICIADO, nenhum voucher emitido
-     * e nenhuma alteracao de plano/moedas no aluno.
+     * Verifica: 3 matriculas criadas com status INICIADO em cursos REAIS do
+     * catalogo (recomendados, sem repetir os que o aluno ja cursa), nenhum
+     * voucher emitido e nenhuma alteracao de plano/moedas no aluno.
      */
     @Test
     void liberarCursosBonusDeveCriarTresMatriculasIniciadasSemVoucher(){
         var aluno = this.buildAlunoBasico();
-        this.stubCriacaoDeMatriculas(aluno);
+        this.stubRecomendacao(aluno);
 
         var recompensa = this.recompensasService.liberarCursosBonus(aluno);
 
         assertEquals(3, recompensa.cursosLiberados().size());
-        recompensa.cursosLiberados()
-                .forEach(matricula -> assertEquals(CursoStatus.INICIADO, matricula.getCurso().getStatus()));
+        recompensa.cursosLiberados().forEach(matricula -> {
+            assertEquals(CursoStatus.INICIADO, matricula.getStatus());
+            assertNotNull(matricula.getCurso().getTitulo());
+        });
+        assertEquals(List.of(1L, 2L, 3L),
+                recompensa.cursosLiberados().stream().map(m -> m.getCurso().getId()).toList());
+        verify(this.eventPublisher, times(3)).publishEvent(any(MatriculaCriadaEvent.class));
         assertNull(recompensa.voucher());
         verify(this.voucherRepository, never()).save(any());
         verify(this.alunoRepository, never()).save(any());
+    }
+
+    /** Menos recomendacoes que o esperado (catalogo esgotado): libera o que veio, sem erro. */
+    @Test
+    void liberarCursosBonusComUmaRecomendacaoDeveCriarUmaMatricula(){
+        var aluno = this.buildAlunoBasico();
+        when(this.matriculaRepository.findCursoIdsByAlunoId(aluno.getId())).thenReturn(List.of());
+        when(this.recomendacaoService.recomendarPara(any(), eq(3), anySet(), isNull()))
+                .thenReturn(List.of(new CursoRecomendadoDTO(5L, "Unico", "Tech", 4.0, "motivo", "rating")));
+        when(this.cursoService.buscarPorIds(List.of(5L)))
+                .thenReturn(Map.of(5L, Curso.builder().id(5L).titulo("Unico").build()));
+        when(this.matriculaMapper.toEntity(eq(aluno), any(Curso.class)))
+                .thenAnswer(inv -> Matricula.builder().aluno(aluno).curso(inv.getArgument(1, Curso.class)).build());
+        when(this.matriculaRepository.save(any(Matricula.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        var recompensa = this.recompensasService.liberarCursosBonus(aluno);
+
+        assertEquals(1, recompensa.cursosLiberados().size());
     }
 
     /**
@@ -111,7 +150,7 @@ public class RecompensasServiceTest {
     @Test
     void concederRecompensasPremiumDeveAplicarPlanoMoedasVoucherECursos(){
         var aluno = this.buildAlunoBasico();
-        this.stubCriacaoDeMatriculas(aluno);
+        this.stubRecomendacao(aluno);
         var voucher = Voucher.builder()
                 .id(UUID.randomUUID())
                 .nome("Voucher Projetos Reais")
@@ -131,6 +170,8 @@ public class RecompensasServiceTest {
         assertSame(voucher, recompensa.voucher());
         verify(this.alunoRepository).save(aluno);
         verify(this.voucherRepository).save(voucher);
+        // exclusao = o que o aluno ja cursava ANTES do upgrade (a consulta e feita uma vez, antes de matricular)
+        verify(this.matriculaRepository, times(1)).findCursoIdsByAlunoId(aluno.getId());
     }
 
     /**
@@ -168,6 +209,7 @@ public class RecompensasServiceTest {
         verify(this.alunoRepository).save(aluno);
         verify(this.voucherRepository).save(voucher);
         verify(this.matriculaRepository, never()).save(any());
+        verifyNoInteractions(this.recomendacaoService);
     }
 
 }

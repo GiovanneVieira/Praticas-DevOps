@@ -2,8 +2,9 @@
    expor o hook useAuth junto do Provider e a praxe; fast-refresh local
    perde a invalidacao deste modulo apenas. */
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { createAluno, getAlunoById, login, type AlunoResponseDTO, type CreateAlunoRequest, type LoginRequest } from '../services/api'
-import { ALUNO_ID_KEY } from '../types'
+import * as api from '../services/api'
+import type { AlunoResponseDTO, CreateAlunoRequest, LoginRequest } from '../services/api'
+import { ALUNO_ID_KEY, TOKEN_KEY } from '../types'
 
 /**
  * Sessao da aplicacao em um unico lugar: antes, o id do aluno vivia solto no
@@ -26,27 +27,53 @@ const AuthContext = createContext<AuthContextValue | null>(null)
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [aluno, setAluno] = useState<AlunoResponseDTO | null>(null)
-  // Carregando apenas quando ha sessao salva para hidratar; sem id, nada a
-  // esperar (evita setState sincrono no corpo do effect).
-  const [carregando, setCarregando] = useState(() => Boolean(localStorage.getItem(ALUNO_ID_KEY)))
+  // Carregando apenas quando ha sessao salva para hidratar; sem sessao, nada a
+  // esperar (evita setState sincrono no corpo do effect). A sessao e o par
+  // {id, marcador} — a credencial em si e o cookie HttpOnly do servidor.
+  const [carregando, setCarregando] = useState(
+    () => Boolean(localStorage.getItem(TOKEN_KEY)) && Boolean(localStorage.getItem(ALUNO_ID_KEY)),
+  )
   const [erro, setErro] = useState('')
+
+  const limparSessao = useCallback(() => {
+    localStorage.removeItem(ALUNO_ID_KEY)
+    api.clearToken()
+    setAluno(null)
+  }, [])
 
   useEffect(() => {
     const idSalvo = localStorage.getItem(ALUNO_ID_KEY)
-    if (!idSalvo) return
-    getAlunoById(idSalvo)
+    if (!idSalvo || !api.temSessao()) {
+      // sessao incompleta (id sem sessao ou vice-versa): descartada; o estado
+      // inicial ja e "sem aluno", nada a atualizar
+      localStorage.removeItem(ALUNO_ID_KEY)
+      api.clearToken()
+      return
+    }
+    api.getAlunoById(idSalvo)
       .then(setAluno)
-      .catch(() => localStorage.removeItem(ALUNO_ID_KEY))
+      .catch(limparSessao)
       .finally(() => setCarregando(false))
-  }, [])
+  }, [limparSessao])
+
+  // 401 vindo de qualquer chamada (token expirado/invalido): encerra a sessao
+  // e deixa a mensagem para a tela de login.
+  useEffect(() => {
+    api.onSessaoExpirar(() => {
+      limparSessao()
+      setErro('Sua sessão expirou. Faça login novamente.')
+    })
+    return () => api.onSessaoExpirar(null)
+  }, [limparSessao])
 
   const registrar = useCallback(async (dados: CreateAlunoRequest) => {
     setErro('')
     try {
       setCarregando(true)
-      const criado = await createAluno(dados)
+      const criado = await api.createAluno(dados)
       setAluno(criado)
       localStorage.setItem(ALUNO_ID_KEY, criado.id)
+      api.abrirSessao()
       return true
     } catch (error) {
       setErro(error instanceof Error ? error.message : 'Não foi possível criar sua conta.')
@@ -60,9 +87,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setErro('')
     try {
       setCarregando(true)
-      const logado = await login(dados)
+      const logado = await api.login(dados)
       setAluno(logado)
       localStorage.setItem(ALUNO_ID_KEY, logado.id)
+      api.abrirSessao()
       return true
     } catch (error) {
       setErro(error instanceof Error ? error.message : 'Não foi possível entrar.')
@@ -73,15 +101,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const sair = useCallback(() => {
-    localStorage.removeItem(ALUNO_ID_KEY)
-    setAluno(null)
-  }, [])
+    void api.logout().finally(limparSessao)
+  }, [limparSessao])
 
   const recarregar = useCallback(async () => {
     const idSalvo = localStorage.getItem(ALUNO_ID_KEY)
     if (!idSalvo) return
     try {
-      setAluno(await getAlunoById(idSalvo))
+      setAluno(await api.getAlunoById(idSalvo))
     } catch {
       // mantem o estado atual: falha pontual de refresh nao derruba a sessao
     }

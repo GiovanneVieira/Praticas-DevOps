@@ -4,7 +4,6 @@ import com.example.gamificacao.grupo_7.aluno.dto.AlunoRequestDTO;
 import com.example.gamificacao.grupo_7.aluno.dto.AlunoResponseDTO;
 import com.example.gamificacao.grupo_7.matricula.dto.ConcluirCursoRequestDTO;
 import com.example.gamificacao.grupo_7.matricula.dto.ConcluirCursoResponseDTO;
-import com.example.gamificacao.grupo_7.matricula.dto.MatriculaRequestDTO;
 import com.example.gamificacao.grupo_7.matricula.dto.MatriculaResponseDTO;
 import com.example.gamificacao.grupo_7.voucher.VoucherResponseDTO;
 import com.example.gamificacao.grupo_7.shared.CursoStatus;
@@ -43,9 +42,8 @@ public class MatriculaFlowIntegrationTest extends AbstractIntegrationTest {
 
     @BeforeEach
     void setUp(){
-        this.client = RestClient.builder()
-                .baseUrl("http://localhost:" + this.port)
-                .build();
+        AutenticacaoDeTeste.limpa();
+        this.client = AutenticacaoDeTeste.cliente("http://localhost:" + this.port).build();
     }
 
     private UUID criaAluno(String email){
@@ -54,16 +52,13 @@ public class MatriculaFlowIntegrationTest extends AbstractIntegrationTest {
                 .body(new AlunoRequestDTO("Aluno " + email, email, "123456"))
                 .retrieve()
                 .toEntity(AlunoResponseDTO.class);
+        AutenticacaoDeTeste.registra(resposta.getBody());
         assertEquals(HttpStatus.CREATED, resposta.getStatusCode());
         return resposta.getBody().id();
     }
 
-    private UUID matricula(UUID alunoId, String nomeCurso){
-        ResponseEntity<MatriculaResponseDTO> resposta = this.client.post()
-                .uri("/alunos/" + alunoId + "/matriculas")
-                .body(new MatriculaRequestDTO(nomeCurso))
-                .retrieve()
-                .toEntity(MatriculaResponseDTO.class);
+    private UUID matricula(UUID alunoId){
+        ResponseEntity<MatriculaResponseDTO> resposta = AutenticacaoDeTeste.matricular(this.client, alunoId);
         assertEquals(HttpStatus.CREATED, resposta.getStatusCode());
         return resposta.getBody().id();
     }
@@ -79,7 +74,7 @@ public class MatriculaFlowIntegrationTest extends AbstractIntegrationTest {
     private ConcluirCursoResponseDTO conclui(UUID alunoId, UUID matriculaId, double notaFinal){
         return this.client.patch()
                 .uri("/alunos/" + alunoId + "/matriculas/" + matriculaId + "/conclusao")
-                .body(new ConcluirCursoRequestDTO(notaFinal))
+                .body(new ConcluirCursoRequestDTO(notaFinal, null))
                 .retrieve()
                 .body(ConcluirCursoResponseDTO.class);
     }
@@ -106,7 +101,7 @@ public class MatriculaFlowIntegrationTest extends AbstractIntegrationTest {
         var alunoId = this.criaAluno("bdd1@teste.com");
 
         for (int i = 1; i <= 6; i++){
-            this.matricula(alunoId, "Curso " + i);
+            this.matricula(alunoId);
         }
         var matriculas = this.listaMatriculas(alunoId);
 
@@ -141,7 +136,7 @@ public class MatriculaFlowIntegrationTest extends AbstractIntegrationTest {
         var alunoId = this.criaAluno("bdd2@teste.com");
 
         for (int i = 1; i <= 12; i++){
-            this.matricula(alunoId, "Curso " + i);
+            this.matricula(alunoId);
         }
         var matriculas = this.listaMatriculas(alunoId);
 
@@ -187,7 +182,7 @@ public class MatriculaFlowIntegrationTest extends AbstractIntegrationTest {
 
     private void verificaCenarioNotaInsuficiente(String email, double notaFinal){
         var alunoId = this.criaAluno(email);
-        var matriculaId = this.matricula(alunoId, "Curso da Grade");
+        var matriculaId = this.matricula(alunoId);
 
         var resposta = this.conclui(alunoId, matriculaId, notaFinal);
 
@@ -216,8 +211,8 @@ public class MatriculaFlowIntegrationTest extends AbstractIntegrationTest {
     void desistirDeCursoDeveRemoverMatriculaDoHistorico(){
         var alunoId = this.criaAluno("desistencia@teste.com");
         var outroAlunoId = this.criaAluno("outro@teste.com");
-        var matriculaId = this.matricula(alunoId, "Curso a Desistir");
-        var matriculaDeOutro = this.matricula(outroAlunoId, "Curso do Outro");
+        var matriculaId = this.matricula(alunoId);
+        var matriculaDeOutro = this.matricula(outroAlunoId);
 
         var resposta = this.client.delete()
                 .uri("/alunos/" + alunoId + "/matriculas/" + matriculaId)
@@ -227,7 +222,7 @@ public class MatriculaFlowIntegrationTest extends AbstractIntegrationTest {
         assertEquals(HttpStatus.NO_CONTENT, resposta.getStatusCode());
         assertEquals(List.of(), this.listaMatriculas(alunoId));
         assertEquals(1, this.listaMatriculas(outroAlunoId).size());
-        assertEquals("Curso do Outro", this.listaMatriculas(outroAlunoId).getFirst().nomeCurso());
+        assertTrue(this.listaMatriculas(outroAlunoId).getFirst().cursoId() > 0, "curso do catalogo permanece referenciado");
         assertEquals(matriculaDeOutro, this.listaMatriculas(outroAlunoId).getFirst().id());
 
         // Desistir de matricula ja removida deve devolver 404
@@ -256,7 +251,7 @@ public class MatriculaFlowIntegrationTest extends AbstractIntegrationTest {
         var alunoId = this.criaAluno("tdd4@teste.com");
 
         for (int i = 1; i <= 12; i++){
-            this.matricula(alunoId, "Curso " + i);
+            this.matricula(alunoId);
         }
         var matriculas = this.listaMatriculas(alunoId);
         for (int i = 0; i < 11; i++){
@@ -300,7 +295,7 @@ public class MatriculaFlowIntegrationTest extends AbstractIntegrationTest {
     void tdd5_alunoPremiumAoConcluir24oCursoRecebeNovamenteMoedasEVoucher(){
         var alunoId = this.criaAluno("tdd5@teste.com");
 
-        this.matricula(alunoId, "Curso Semente");
+        this.matricula(alunoId);
         var matriculas = this.listaMatriculas(alunoId);
         this.conclui(alunoId, matriculas.get(0).id(), 9.0); // 1 concluido, 3 bonus
 
@@ -334,6 +329,54 @@ public class MatriculaFlowIntegrationTest extends AbstractIntegrationTest {
         assertEquals(6, alunoFinal.moedas());
     }
 
+    /**
+     * Desafio 2 (RNF03) - sessao e autorizacao:
+     *
+     *   Dado dois alunos autenticados e um sem token
+     *   Quando um aluno chama o recurso do outro
+     *   Entao recebe 403
+     *   E quem nao tem token recebe 401
+     *   E o cookie HttpOnly devolvido no login autentica as chamadas seguintes
+     */
+    @Test
+    void semTokenDeveReceber401EAlunoNaoDeveAcessarRecursoDeOutro(){
+        var alunoId = this.criaAluno("dono@teste.com");
+        var intrusoId = this.criaAluno("intruso@teste.com");
+        this.matricula(alunoId);
+
+        // O intruso se autentica com o SEU token e tenta ler as matriculas do dono.
+        var semToken = RestClient.builder()
+                .baseUrl("http://localhost:" + this.port).build();
+        var tokenIntruso = AutenticacaoDeTeste.tokenDe(intrusoId).orElseThrow();
+        var excecaoIntruso = assertThrows(
+                org.springframework.web.client.RestClientResponseException.class,
+                () -> semToken.get().uri("/alunos/" + alunoId + "/matriculas")
+                        .header("Authorization", "Bearer " + tokenIntruso)
+                        .retrieve().toBodilessEntity());
+        assertEquals(HttpStatus.FORBIDDEN, excecaoIntruso.getStatusCode());
+
+        var excecaoSemToken = assertThrows(
+                org.springframework.web.client.RestClientResponseException.class,
+                () -> semToken.get().uri("/alunos/" + alunoId + "/matriculas").retrieve().toBodilessEntity());
+        assertEquals(HttpStatus.UNAUTHORIZED, excecaoSemToken.getStatusCode());
+
+        var login = this.client.post()
+                .uri("/login")
+                .body(new com.example.gamificacao.grupo_7.aluno.dto.LoginRequestDTO("intruso@teste.com", "123456"))
+                .retrieve()
+                .toEntity(String.class);
+        var cookie = login.getHeaders().getFirst("Set-Cookie");
+        assertNotNull(cookie, "login deve devolver o cookie de sessao");
+        assertTrue(cookie.contains("HttpOnly") && cookie.contains("gamificacao_token="), cookie);
+
+        var viaCookie = semToken.get()
+                .uri("/alunos/" + intrusoId + "/matriculas")
+                .header("Cookie", cookie.substring(0, cookie.indexOf(';')))
+                .retrieve()
+                .toBodilessEntity();
+        assertEquals(HttpStatus.OK, viaCookie.getStatusCode(), "o cookie de sessao autentica a chamada");
+    }
+
     private UUID primeiraIniciada(UUID alunoId){
         return this.listaMatriculas(alunoId)
                 .stream()
@@ -352,13 +395,13 @@ public class MatriculaFlowIntegrationTest extends AbstractIntegrationTest {
      * E o voucher recorrente do 24o
      * Quando a UI busca GET /alunos/{id}/vouchers
      * Entao deve receber os 2 vouchers persistidos com nome, valor e status
-     * E um aluno inexistente recebe 404
+     * E vouchers de outro aluno (id desconhecido) respondem 403 (RNF03)
      */
     @Test
     void tdd6_buscarVouchersDeveRetornarOsVouchersPersistidosDoAluno(){
         var alunoId = this.criaAluno("tdd6@teste.com");
 
-        this.matricula(alunoId, "Curso Semente");
+        this.matricula(alunoId);
         this.conclui(alunoId, this.listaMatriculas(alunoId).getFirst().id(), 9.0);
         for (int progresso = 2; progresso <= 24; progresso++){
             this.conclui(alunoId, this.primeiraIniciada(alunoId), 9.0);
@@ -382,7 +425,7 @@ public class MatriculaFlowIntegrationTest extends AbstractIntegrationTest {
                         .uri("/alunos/" + UUID.randomUUID() + "/vouchers")
                         .retrieve()
                         .body(VoucherResponseDTO[].class));
-        assertEquals(HttpStatus.NOT_FOUND, excecao.getStatusCode());
+        assertEquals(HttpStatus.FORBIDDEN, excecao.getStatusCode());
     }
 
 }

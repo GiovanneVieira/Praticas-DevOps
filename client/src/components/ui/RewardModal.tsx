@@ -24,7 +24,7 @@ export function RewardModal({ resultado, onFechar }: { resultado: ConcluirCursoR
             ? 'Parabéns! Ao concluir o 12º curso com nota superior a 7,0, sua assinatura foi alterada para o plano Premium.'
             : recompensaRecorrente
               ? 'Mais um ciclo de 12 cursos concluídos com nota superior a 7,0: você recebe novamente moedas e um voucher para projetos reais.'
-              : `Nota superior a 7,0 em "${resultado.nomeCurso}". Continue assim para evoluir seu plano.`}
+              : `Nota superior a 7,0 em "${resultado.titulo}". Continue assim para evoluir seu plano.`}
         </p>
       </div>
 
@@ -47,7 +47,7 @@ export function RewardModal({ resultado, onFechar }: { resultado: ConcluirCursoR
             <span className="reward-row-icon book"><Icon name="book" /></span>
             <div>
               <b>{resultado.cursosLiberados.length} novos cursos liberados</b>
-              <small>{resultado.cursosLiberados.map(curso => curso.nomeCurso).join(' · ')}</small>
+              <small>{resultado.cursosLiberados.map(curso => curso.titulo).join(' · ')}</small>
             </div>
           </div>
         )}

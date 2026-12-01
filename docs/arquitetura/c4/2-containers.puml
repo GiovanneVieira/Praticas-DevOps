@@ -1,0 +1,52 @@
+@startuml
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Container.puml
+title LevelUp — Nível 2: Contêineres (três limites de implantação)
+
+Person(aluno, "Aluno (colaborador)")
+Person(admin, "Administrador")
+
+System_Boundary(borda, "Limite de implantação: borda") {
+  Container(spa, "SPA React", "React 19 + Vite", "Catálogo, dashboard, recomendações, treinamentos.")
+  Container(gw, "API Gateway", "Spring Cloud Gateway", "Entrada única: JWT, RBAC em /api/ml/**, descoberta no Consul.")
+  ContainerDb(consul, "Consul", "HashiCorp Consul", "Service discovery.")
+}
+
+System_Boundary(core, "Limite de implantação: core (Monólito Modular)") {
+  Container(api, "Core", "Spring Boot 4.1 + Spring Modulith", "Negócio em módulos: aluno, catalogo, matricula, recomendacao, eventos (outbox), progressao, voucher, ranking, conquistas.")
+  ContainerDb(pg, "PostgreSQL", "PostgreSQL 16", "Alunos, catálogo, matrículas, treinamentos, read models, outbox.")
+}
+
+System_Boundary(ia, "Limite de implantação: IA (evolui independente — RNF04)") {
+  Container(ml, "course-ml", "FastAPI + scikit-learn", "Recomendação (rating, conteúdo e RAG) e treinamento do modelo em segundo plano.")
+  ContainerDb(sqlite, "SQLite + model.joblib", "SQLite, joblib", "Sinais, treinamentos, artefato do modelo.")
+  ContainerDb(docs, "data/documentos", "Markdown", "Documentos institucionais indexados pelo RAG (trilhas e política).")
+  Container(ai, "ai", "Spring Boot + Spring AI", "Geração da orientação de estudo (sobre o RAG) e agente com ferramentas autorizadas.")
+}
+
+ContainerQueue(mq, "RabbitMQ", "RabbitMQ 4", "curso.eventos, ml.eventos, dlx")
+System_Ext(gemini, "Gemini (Google GenAI)", "LLM externa; modelo definido por AI_MODEL")
+
+Rel(aluno, spa, "Usa", "HTTPS")
+Rel(admin, spa, "Usa")
+Rel(spa, gw, "REST /api, cookie HttpOnly de sessão")
+Rel(gw, consul, "Consulta instâncias")
+Rel(api, consul, "Registra + TTL heartbeat")
+Rel(ml, consul, "Registra + TTL heartbeat")
+Rel(gw, api, "REST lb://gamificacao", "prefixo /api removido")
+Rel(gw, ml, "REST lb://course-ml, /api/ml/**", "só ADMIN")
+Rel(api, pg, "JPA")
+Rel(api, ml, "REST síncrono (timeout 800 ms), endereço do Consul", "GET /recommendations/{alunoId}")
+Rel(api, mq, "1) grava na transação (outbox) 2) publica em segundo plano", "matricula.*, curso.*, avaliacao.*, treinamento.solicitado")
+Rel(mq, ml, "Consome", "curso.sinais, ml.treinamento")
+Rel(ml, mq, "Publica", "treinamento.status")
+Rel(mq, api, "Consome", "ml.treinamento.status")
+Rel(ml, sqlite, "SQLAlchemy / joblib")
+Rel(ml, docs, "Índice (TF-IDF + SVD)")
+Rel(gw, ai, "REST lb://ai, /api/ai/**", "sessão obrigatória")
+Rel(ai, core, "REST lb://gamificacao", "credencial do usuário repassada (token relay)")
+Rel(ai, ml, "REST lb://course-ml, /rag/busca")
+Rel(ai, gemini, "HTTPS, Spring AI", "gera texto")
+Rel(ai, consul, "Registra + TTL heartbeat")
+
+SHOW_LEGEND()
+@enduml

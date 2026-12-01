@@ -55,7 +55,7 @@ public class ConquistaServiceTest {
     }
 
     private CursoConcluidoEvent evento(UUID alunoId, int cursosConcluidos, int moedas, Plano plano){
-        return new CursoConcluidoEvent(alunoId, "Aluno Teste", moedas, cursosConcluidos, plano);
+        return new CursoConcluidoEvent(alunoId, "Aluno Teste", moedas, cursosConcluidos, plano, 1L);
     }
 
     /**

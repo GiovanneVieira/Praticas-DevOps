@@ -2,7 +2,7 @@ package com.example.gamificacao.grupo_7.matricula.mapper;
 
 import com.example.gamificacao.grupo_7.matricula.dto.MatriculaResponseDTO;
 import com.example.gamificacao.grupo_7.matricula.model.Matricula;
-import com.example.gamificacao.grupo_7.matricula.model.Curso;
+import com.example.gamificacao.grupo_7.catalogo.Curso;
 import com.example.gamificacao.grupo_7.aluno.Aluno;
 import org.springframework.stereotype.Component;
 
@@ -20,9 +20,12 @@ public class MatriculaMapper {
         var curso = matricula.getCurso();
         return new MatriculaResponseDTO(
                 matricula.getId(),
-                curso.getName(),
-                curso.getStatus(),
-                curso.getNotaFinal()
+                curso.getId(),
+                curso.getTitulo(),
+                curso.getCategoria(),
+                matricula.getStatus(),
+                matricula.getNotaFinal(),
+                matricula.getAvaliacao()
         );
     }
 

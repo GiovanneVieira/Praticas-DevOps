@@ -4,7 +4,6 @@ import com.example.gamificacao.grupo_7.progressao.ResultadoProgressao;
 import com.example.gamificacao.grupo_7.progressao.PoliticaProgressao;
 import com.example.gamificacao.grupo_7.shared.CursoStatus;
 import com.example.gamificacao.grupo_7.shared.Plano;
-import com.example.gamificacao.grupo_7.matricula.model.Curso;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -12,7 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 /**
  * Testes de aceitacao da regra de decisao dos tres ciclos ATDD, derivados dos
  * cenarios Given/When/Then da planilha Template_ATDD_Gamificacao.xlsx (aba pb).
- * Teste puro, sem mocks: aplica notas reais via Curso.conclui() e verifica o
+ * Teste puro, sem mocks: aplica notas reais via Matricula.conclui() e verifica o
  * ResultadoProgressao esperado de cada cenario.
  */
 public class PoliticaProgressaoPadraoTest {
@@ -20,13 +19,9 @@ public class PoliticaProgressaoPadraoTest {
     private final PoliticaProgressao politica = new PoliticaProgressaoPadrao();
 
     private CursoStatus statusAposConcluir(double notaFinal){
-        var curso = Curso.builder()
-                .name("Curso Teste")
-                .status(CursoStatus.INICIADO)
-                .notaFinal(notaFinal)
-                .build();
-        curso.conclui();
-        return curso.getStatus();
+        var matricula = new com.example.gamificacao.grupo_7.matricula.model.Matricula();
+        matricula.conclui(notaFinal);
+        return matricula.getStatus();
     }
 
     /**

@@ -8,7 +8,7 @@ Cobertura de carga por módulo para o Desafio 1 (B1). Suíte única k6 (TypeScri
 cd tools/loadtest && ./run-loadtest.sh
 ```
 
-~12 min no total: build+boot (~2min) → verificação de VT (jcmd) → seed 10k alunos → suíte (~7min: 5 cenários × 75s por taxa-alvo) → coleta + resumo.
+~15 min no total: build+boot (~2min) → verificação de VT (jcmd) → seed 10k alunos → suíte (~8min30: 5 cenários × 75s por taxa-alvo + `recomendacoes` a 300 VUs) → coleta + resumo.
 
 **Durante a campanha**:
 - Dashboard estável: **http://localhost:5665** (cada cenário com rótulo e timeline)
@@ -76,8 +76,51 @@ docker network rm pratica5-loadtest_default
 
 ## Taxas-alvo e parâmetros
 
-Centralizados em `config.ts` (`CENARIOS[]`): login 333/s (burst matinal) · dashboard 5.000 lotes/s · ranking 10.000/s · write-flow 300 it/s · alunos-page 10.000/s. Durações: rampa 20s → platô 45s → descida 10s por cenário. Iterações **dropadas** = taxa não sustentada = achado de capacidade.
+Centralizados em `config.ts` (`CENARIOS[]`): login 333/s (burst matinal) · dashboard 5.000 lotes/s · ranking 10.000/s · write-flow 300 it/s · alunos-page 10.000/s. Durações: rampa 20s → platô 45s → descida 10s por cenário.
+
+## Autenticação JWT (token)
+
+Todos os módulos, exceto `POST /login` e `POST /alunos`, exigem `Authorization: Bearer <token>`. O k6 continua batendo **direto no core** (`http://api:8080`, **sem** o prefixo `/api` — quem o remove é o gateway, que não está no caminho de carga), mas precisa do token:
+
+- `config.ts` → `sessaoDoVU(cenario)`: cada VU trabalha com **um aluno fixo** (`indiceDoAlunoDoVU()`, determinístico sobre os 10k seedados), faz login **uma vez** e guarda o JWT em estado do módulo (por VU no k6). `autenticado(token, params)` injeta o header nas requisições.
+- Login falho ⇒ a iteração **retorna cedo** (não dispara 401 em cascata nem polui `http_req_failed`); o login extra entra na métrica com a tag `endpoint: login` para poder ser filtrado.
+- `run-loadtest.sh`: o **seed roda antes da verificação de VT** (o aquecimento de 20k requests em `/ranking` agora precisa de um aluno seedado para fazer login; o token é extraído com `sed`, sem `jq`) e o `ambiente.txt` registra o modo de auth.
+
+## Cenário `recomendacoes` (novo)
+
+`recomendacoes.ts` exercita `GET /alunos/{id}/recomendacoes?limit=6` ("Para você"). Diferente dos outros, usa executor **`constant-vus`** (300 VUs, 75 s, `startTime` 425 s — logo após `alunos-page`): a pergunta é a latência do recomendador sob concorrência fixa, não uma taxa de chegada. Cada VU faz login uma vez e repete a leitura com `sleep(1)` (~1 req/s por VU, ~300 req/s).
+
+- Threshold próprio: `http_req_duration{endpoint:recomendacoes}` com **p(95) < 2 s**, além dos thresholds globais da suíte.
+- O wrapper marca o cenário em `MARCADORES` (`recomendacoes:425`); manter os offsets sincronizados com `CENARIOS[].inicioSeg` ao mudar a suíte. Duração total da campanha: ~15 min (era ~12). Iterações **dropadas** = taxa não sustentada = achado de capacidade.
 
 ## ⚠️ Re-executar APAGA as evidências anteriores
 
 O wrapper limpa `docs/arquitetura/evidencias/desafio1/final/` no início de cada campanha (evidência fresca a cada run, bruto de GBs não acumula). **Antes de re-rodar**, garanta que a análise anterior (`metricas-por-cenario.json`) já foi extraída/commitada — ou arquive a pasta: `mv docs/arquitetura/evidencias/desafio1/final docs/arquitetura/evidencias/desafio1/final-anterior`.
+
+## Desafio 2 — cenário `recomendacoes` e evidências separadas
+
+```bash
+DESAFIO=2 ./run-loadtest.sh                       # evidências em docs/arquitetura/evidencias/desafio2/final
+DESAFIO=2 LOADTEST_SUBSTITUIR=1 ./run-loadtest.sh  # substitui uma pasta de evidências que já tem conteúdo
+LOADTEST_EXTRA_COMPOSE_FILES="/tmp/portes.yaml" ./run-loadtest.sh   # arquivos compose extras (-f), ex.: porta do Postgres
+```
+
+- O wrapper sobe `postgres + api + course-ml` (RabbitMQ e Consul vêm por dependência) e **falha se a recomendação não
+  vier do `course-ml`** — senão o cenário `recomendacoes` (300 VUs, `p(95) < 2000 ms` por tag `endpoint`) mediria o
+  fallback por rating do core.
+- O seed **não toca no catálogo** (`cursos`) e recreia um administrador de carga (`admin.carga@gamificacao.local`),
+  porque `GET /alunos` é exclusivo de `ADMIN` (RBAC) e o cenário `alunos-page` entra com ele.
+- `resultado.json` (saída bruta do k6, GBs) é apagado ao fim; ficam `resumo.json`, `k6-console.txt` e `dashboard.html`.
+- A pasta de evidências só é limpa com `LOADTEST_SUBSTITUIR=1`, para não apagar a de outro desafio sem querer.
+
+## Rodar um cenário só
+
+```bash
+DESAFIO=2 CENARIO=recomendacoes LOADTEST_SUBSTITUIR=1 ./run-loadtest.sh
+```
+
+`CENARIO` aceita `login`, `dashboard`, `ranking`, `write-flow`, `alunos-page` ou `recomendacoes`. O cenário começa em t=0
+(duração de 75 s) e as evidências vão para `docs/arquitetura/evidencias/desafio<N>/<cenario>/` — a suíte inteira continua
+indo para `desafio<N>/final/`, então as duas não se misturam. O ambiente (postgres, api, course-ml, seed e a conferência
+de que a recomendação vem do ML) é o mesmo da suíte; sem `CENARIO` nada muda.
+

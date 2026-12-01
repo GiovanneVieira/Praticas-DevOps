@@ -1,23 +1,26 @@
 package com.example.gamificacao.grupo_7.matricula.service;
 
-import com.example.gamificacao.grupo_7.matricula.dto.RecompensasPremiumDTO;
+import com.example.gamificacao.grupo_7.matricula.MatriculaCriadaEvent;
 import com.example.gamificacao.grupo_7.matricula.model.Recompensa;
 import com.example.gamificacao.grupo_7.matricula.repository.MatriculaRepository;
 import com.example.gamificacao.grupo_7.matricula.mapper.MatriculaMapper;
 import com.example.gamificacao.grupo_7.matricula.model.Matricula;
-import com.example.gamificacao.grupo_7.matricula.mapper.CursoMapper;
-import com.example.gamificacao.grupo_7.matricula.model.Curso;
+import com.example.gamificacao.grupo_7.catalogo.Curso;
+import com.example.gamificacao.grupo_7.catalogo.service.CursoService;
 import com.example.gamificacao.grupo_7.progressao.CursosParametros;
+import com.example.gamificacao.grupo_7.recomendacao.CursoRecomendadoDTO;
+import com.example.gamificacao.grupo_7.recomendacao.service.RecomendacaoService;
 import com.example.gamificacao.grupo_7.shared.Plano;
 import com.example.gamificacao.grupo_7.voucher.VoucherMapper;
 import com.example.gamificacao.grupo_7.aluno.Aluno;
-import com.example.gamificacao.grupo_7.voucher.Voucher;
 import com.example.gamificacao.grupo_7.aluno.AlunoRepository;
+import com.example.gamificacao.grupo_7.voucher.Voucher;
 import com.example.gamificacao.grupo_7.voucher.VoucherRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 
-import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 
 /**
@@ -31,6 +34,12 @@ import java.util.List;
  *
  * Cada metodo publico corresponde ao passo GREEN de um dos ciclos ATDD:
  * a PoliticaProgressao decide qual recompensa conceder e este servico a aplica.
+ *
+ * Desafio 2: os cursos bonus deixaram de ser placeholders ("Curso Liberado N")
+ * e passam a ser cursos reais do catalogo, escolhidos pelo modulo de
+ * recomendacao (rating para quem ainda nao tem historico; categorias dos
+ * cursos que o aluno cursou quando ja tem). A regra "concluiu, ganhou 3"
+ * continua na PoliticaProgressao - so a escolha dos cursos mudou.
  */
 @Service
 @RequiredArgsConstructor
@@ -47,9 +56,11 @@ public class RecompensasService {
     private final MatriculaRepository matriculaRepository;
     private final VoucherRepository voucherRepository;
     private final AlunoRepository alunoRepository;
-    private final CursoMapper cursoMapper;
+    private final CursoService cursoService;
+    private final RecomendacaoService recomendacaoService;
     private final VoucherMapper voucherMapper;
     private final MatriculaMapper matriculaMapper;
+    private final ApplicationEventPublisher eventPublisher;
 
     /**
      * TDD1 - GREEN / BLUE:
@@ -58,7 +69,7 @@ public class RecompensasService {
      * sem tocar em plano, moedas ou voucher.
      */
     public Recompensa liberarCursosBonus(Aluno aluno){
-        return new Recompensa(this.matricularCursos(aluno, this.criaCursosBonus()), null, 0);
+        return new Recompensa(this.matricularCursosRecomendados(aluno), null, 0);
     }
 
     /**
@@ -69,11 +80,12 @@ public class RecompensasService {
      * cursos bonus.
      */
     public Recompensa concederRecompensasPremium(Aluno aluno){
-        var recompensas = this.montarRecompensasPremium(aluno);
-        this.aplicarUpgradePremium(aluno, recompensas.moedas());
-        Voucher voucherSalvo = this.voucherRepository.save(recompensas.voucher());
-        var cursosLiberados = this.matricularCursos(aluno, recompensas.cursos());
-        return new Recompensa(cursosLiberados, voucherSalvo, recompensas.moedas());
+        var voucher = this.voucherMapper.buildEntity(
+                NOME_VOUCHER_PREMIUM, VALOR_VOUCHER_PREMIUM, DESCRICAO_VOUCHER_PREMIUM, aluno);
+        this.aplicarUpgradePremium(aluno, QUANTIDADE_MOEDAS_PREMIUM);
+        Voucher voucherSalvo = this.voucherRepository.save(voucher);
+        var cursosLiberados = this.matricularCursosRecomendados(aluno);
+        return new Recompensa(cursosLiberados, voucherSalvo, QUANTIDADE_MOEDAS_PREMIUM);
     }
 
     /**
@@ -94,35 +106,33 @@ public class RecompensasService {
         return new Recompensa(List.of(), this.voucherRepository.save(voucher), QUANTIDADE_MOEDAS_PREMIUM);
     }
 
-    private List<Curso> criaCursosBonus(){
-        List<Curso> cursos = new ArrayList<>();
-        for (int i = 1; i <= CursosParametros.QUANTIDADE_CURSOS_BONUS.getValor(); i++){
-            cursos.add(this.cursoMapper.buildEntity("Curso Liberado " + i, 0.0));
-        }
-        return cursos;
+    /**
+     * Pede ao modulo de recomendacao os cursos bonus, excluindo os que o aluno
+     * ja cursa, e matricula cada um. Se o recomendador devolver menos que o
+     * esperado (catalogo esgotado para o perfil), libera o que veio.
+     */
+    private List<Matricula> matricularCursosRecomendados(Aluno aluno){
+        var jaMatriculados = new HashSet<>(this.matriculaRepository.findCursoIdsByAlunoId(aluno.getId()));
+        var ids = this.recomendacaoService
+                .recomendarPara(aluno.getId(), CursosParametros.QUANTIDADE_CURSOS_BONUS.getValor(), jaMatriculados, null)
+                .stream().map(CursoRecomendadoDTO::cursoId).toList();
+        var cursos = this.cursoService.buscarPorIds(ids);
+        return ids.stream()
+                .map(cursos::get)
+                .map(curso -> this.matricular(aluno, curso))
+                .toList();
     }
 
-    private RecompensasPremiumDTO montarRecompensasPremium(Aluno aluno){
-        Voucher voucher = this.voucherMapper.buildEntity(
-                NOME_VOUCHER_PREMIUM,
-                VALOR_VOUCHER_PREMIUM,
-                DESCRICAO_VOUCHER_PREMIUM,
-                aluno
-        );
-        return new RecompensasPremiumDTO(voucher, this.criaCursosBonus(), QUANTIDADE_MOEDAS_PREMIUM);
+    private Matricula matricular(Aluno aluno, Curso curso){
+        var matricula = this.matriculaRepository.save(this.matriculaMapper.toEntity(aluno, curso));
+        this.eventPublisher.publishEvent(new MatriculaCriadaEvent(aluno.getId(), curso.getId()));
+        return matricula;
     }
 
     private void aplicarUpgradePremium(Aluno aluno, Integer moedas){
         aluno.setPlano(Plano.PREMIUM);
         aluno.setMoedas(aluno.getMoedas() + moedas);
         this.alunoRepository.save(aluno);
-    }
-
-    private List<Matricula> matricularCursos(Aluno aluno, List<Curso> cursos){
-        return cursos
-                .stream()
-                .map(curso -> this.matriculaRepository.save(this.matriculaMapper.toEntity(aluno, curso)))
-                .toList();
     }
 
 }

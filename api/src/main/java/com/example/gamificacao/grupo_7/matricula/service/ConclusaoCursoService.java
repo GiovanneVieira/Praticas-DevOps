@@ -1,5 +1,6 @@
 package com.example.gamificacao.grupo_7.matricula.service;
 
+import com.example.gamificacao.grupo_7.matricula.AvaliacaoRegistradaEvent;
 import com.example.gamificacao.grupo_7.matricula.MatriculaNotFoundException;
 import com.example.gamificacao.grupo_7.matricula.CursoJaConcluidoException;
 import com.example.gamificacao.grupo_7.matricula.CursoConcluidoEvent;
@@ -54,13 +55,13 @@ public class ConclusaoCursoService {
         this.validaCursoNaoConcluido(matricula);
 
         int concluidosAntes = aluno.getCursosConcluidos();
-        this.aplicaNotaFinal(matricula, requestDTO.notaFinal());
+        this.aplicaNotaFinal(matricula, requestDTO);
         this.atualizaProgresso(aluno, matricula, concluidosAntes);
 
-        var resultado = this.politicaProgressao.avaliar(matricula.getCurso().getStatus(), aluno.getPlano(), concluidosAntes);
+        var resultado = this.politicaProgressao.avaliar(matricula.getStatus(), aluno.getPlano(), concluidosAntes);
         var recompensa = this.concedeRecompensa(aluno, resultado);
 
-        this.publicaCursoConcluido(aluno, matricula);
+        this.publicaEventos(aluno, matricula);
 
         return this.montaResposta(matricula, aluno, recompensa, resultado);
     }
@@ -71,18 +72,26 @@ public class ConclusaoCursoService {
      * (ranking, conquistas). Publicado apenas em conclusao aprovada: em
      * reprovacao nada do estado de progresso muda. A publicacao acontece
      * dentro da transacao; consumidores ouvem em AFTER_COMMIT.
+     *
+     * Desafio 2: a conclusao aprovada e a avaliacao opcional (1 a 5) tambem
+     * sao sinais fortes de interesse para o recomendador - seguem para o
+     * RabbitMQ pelo modulo de eventos, sempre apos o commit.
      */
-    private void publicaCursoConcluido(Aluno aluno, Matricula matricula){
-        if (matricula.getCurso().getStatus() != CursoStatus.CONCLUIDO){
-            return;
+    private void publicaEventos(Aluno aluno, Matricula matricula){
+        var curso = matricula.getCurso();
+        if (matricula.getStatus() == CursoStatus.CONCLUIDO){
+            this.eventPublisher.publishEvent(new CursoConcluidoEvent(
+                    aluno.getId(),
+                    aluno.getName(),
+                    aluno.getMoedas() == null ? 0 : aluno.getMoedas(),
+                    aluno.getCursosConcluidos(),
+                    aluno.getPlano(),
+                    curso.getId()
+            ));
         }
-        this.eventPublisher.publishEvent(new CursoConcluidoEvent(
-                aluno.getId(),
-                aluno.getName(),
-                aluno.getMoedas() == null ? 0 : aluno.getMoedas(),
-                aluno.getCursosConcluidos(),
-                aluno.getPlano()
-        ));
+        if (matricula.getAvaliacao() != null){
+            this.eventPublisher.publishEvent(new AvaliacaoRegistradaEvent(aluno.getId(), curso.getId(), matricula.getAvaliacao()));
+        }
     }
 
     /**
@@ -97,7 +106,7 @@ public class ConclusaoCursoService {
      *   Entao o progresso acumulado permanece intacto
      */
     private void atualizaProgresso(Aluno aluno, Matricula matricula, int concluidosAntes){
-        if (matricula.getCurso().getStatus() == CursoStatus.CONCLUIDO){
+        if (matricula.getStatus() == CursoStatus.CONCLUIDO){
             aluno.setCursosConcluidos(concluidosAntes + 1);
             this.alunoRepository.save(aluno);
         }
@@ -112,17 +121,18 @@ public class ConclusaoCursoService {
         };
     }
 
-    private void aplicaNotaFinal(Matricula matricula, Double notaFinal){
-        var curso = matricula.getCurso();
-        curso.setNotaFinal(notaFinal);
-        curso.conclui();
+    private void aplicaNotaFinal(Matricula matricula, ConcluirCursoRequestDTO requestDTO){
+        matricula.conclui(requestDTO.notaFinal());
+        if (requestDTO.avaliacao() != null){
+            matricula.avalia(requestDTO.avaliacao());
+        }
         this.matriculaRepository.save(matricula);
     }
 
     private void validaCursoNaoConcluido(Matricula matricula){
-        var curso = matricula.getCurso();
-        if (curso.getStatus() == CursoStatus.CONCLUIDO){
-            throw new CursoJaConcluidoException("O curso " + curso.getName() + " ja foi concluido");
+        if (!matricula.estaEmAndamento()){
+            throw new CursoJaConcluidoException(
+                    "O curso " + matricula.getCurso().getTitulo() + " ja foi concluido");
         }
     }
 
@@ -138,8 +148,8 @@ public class ConclusaoCursoService {
 
         return new ConcluirCursoResponseDTO(
                 matricula.getId(),
-                matricula.getCurso().getName(),
-                matricula.getCurso().getStatus(),
+                matricula.getCurso().getTitulo(),
+                matricula.getStatus(),
                 aluno.getPlano(),
                 aluno.getMoedas(),
                 cursosLiberados,

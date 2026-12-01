@@ -1,0 +1,44 @@
+[project]
+name = "course-ml"
+version = "0.1.0"
+description = "Recomendacao de cursos e treinamento de modelo (FastAPI + scikit-learn)"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "pydantic-settings>=2.4",
+    # ML
+    "scikit-learn>=1.5",
+    "joblib>=1.4",
+    # Dados: leitura e limpeza do catalogo (Online_Courses.csv)
+    "pandas>=2.2",
+    "numpy>=1.26",
+    # Persistencia dos sinais e dos treinamentos (SQLite)
+    "sqlalchemy>=2.0",
+    # Mensageria (RabbitMQ)
+    "aio-pika>=9.4",
+    # Cliente HTTP para registro no Consul (service discovery)
+    "httpx>=0.27",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.2",
+    "pytest-cov>=5.0",
+    "ruff>=0.6",
+]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+# StrEnum (3.11+) exigiria migrar os enums de tipo de sinal; fora do escopo.
+ignore = ["UP042"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = "-q"
+filterwarnings = ["ignore::DeprecationWarning"]

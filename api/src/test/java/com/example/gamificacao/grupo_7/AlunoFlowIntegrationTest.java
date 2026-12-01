@@ -5,6 +5,8 @@ import com.example.gamificacao.grupo_7.aluno.dto.AlunoResponseDTO;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.client.RestClient;
@@ -26,6 +28,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 public class AlunoFlowIntegrationTest extends AbstractIntegrationTest {
 
+    private static final String ADMIN_EMAIL = "admin.teste@gamificacao.local";
+    private static final String ADMIN_SENHA = "senha-de-admin-123";
+
+    /** Administrador inicial da suite: a listagem de alunos e restrita a ADMIN (RBAC). */
+    @DynamicPropertySource
+    static void adminDeTeste(DynamicPropertyRegistry registry){
+        registry.add("app.admin.email", () -> ADMIN_EMAIL);
+        registry.add("app.admin.password", () -> ADMIN_SENHA);
+    }
+
     @LocalServerPort
     private int port;
 
@@ -33,9 +45,8 @@ public class AlunoFlowIntegrationTest extends AbstractIntegrationTest {
 
     @BeforeEach
     void setUp(){
-        this.client = RestClient.builder()
-                .baseUrl("http://localhost:" + this.port)
-                .build();
+        AutenticacaoDeTeste.limpa();
+        this.client = AutenticacaoDeTeste.cliente("http://localhost:" + this.port).build();
     }
 
     @Test
@@ -48,6 +59,9 @@ public class AlunoFlowIntegrationTest extends AbstractIntegrationTest {
 
         assertEquals(HttpStatus.CREATED, resposta.getStatusCode());
         var alunoCriado = resposta.getBody();
+        AutenticacaoDeTeste.registra(alunoCriado);
+        assertNotNull(alunoCriado.token(), "cadastro devolve o token da sessao");
+        assertTrue(resposta.getHeaders().getFirst("Set-Cookie").contains("HttpOnly"));
         assertNotNull(alunoCriado.ra(), "RA deve vir preenchido na criacao");
         assertTrue(alunoCriado.ra().matches("\\d{6}"),
                 "RA deve ter 6 digitos: ano da matricula (2, ex. 26) + sorteio (4)");
@@ -73,12 +87,25 @@ public class AlunoFlowIntegrationTest extends AbstractIntegrationTest {
     @Test
     void listarAlunosDeveVirPaginadoComValidacaoDeJanela(){
         for (int i = 1; i <= 3; i++){
-            this.client.post()
+            AutenticacaoDeTeste.registra(this.client.post()
                     .uri("/alunos")
                     .body(new AlunoRequestDTO("Aluno Pag " + i, "aluno.pag" + i + System.nanoTime() + "@teste.com", "123456"))
                     .retrieve()
-                    .toEntity(AlunoResponseDTO.class);
+                    .body(AlunoResponseDTO.class));
         }
+
+        // Aluno comum nao lista os demais: so ADMIN (403)
+        var proibido = assertThrows(
+                org.springframework.web.client.RestClientResponseException.class,
+                () -> this.client.get().uri("/alunos?pagina=0&tamanho=2").retrieve().toEntity(String.class));
+        assertEquals(HttpStatus.FORBIDDEN, proibido.getStatusCode());
+
+        var admin = this.client.post()
+                .uri("/login")
+                .body(new com.example.gamificacao.grupo_7.aluno.dto.LoginRequestDTO(ADMIN_EMAIL, ADMIN_SENHA))
+                .retrieve()
+                .body(AlunoResponseDTO.class);
+        AutenticacaoDeTeste.registra(admin);
 
         var pagina1 = this.client.get()
                 .uri("/alunos?pagina=0&tamanho=2")

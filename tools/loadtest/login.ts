@@ -21,5 +21,6 @@ export function cenarioLogin(): void {
   check(resposta, {
     'login 200': (r) => r.status === 200,
     'aluno correto': (r) => r.status === 200 && r.json('id') === alunoId,
+    'token JWT presente': (r) => r.status === 200 && Boolean(r.json('token')),
   })
 }

@@ -5,11 +5,13 @@ import com.example.gamificacao.grupo_7.aluno.AuthenticationFailedException;
 import com.example.gamificacao.grupo_7.aluno.AlunoRepository;
 import com.example.gamificacao.grupo_7.aluno.AlunoNotFoundException;
 import com.example.gamificacao.grupo_7.aluno.model.RA;
+import com.example.gamificacao.grupo_7.aluno.Aluno;
 import com.example.gamificacao.grupo_7.aluno.dto.LoginRequestDTO;
 import com.example.gamificacao.grupo_7.aluno.dto.AlunoResponseDTO;
 import com.example.gamificacao.grupo_7.aluno.dto.AlunosPaginadoResponseDTO;
 import com.example.gamificacao.grupo_7.aluno.dto.AlunoRequestDTO;
 import com.example.gamificacao.grupo_7.aluno.mapper.AlunoMapper;
+import com.example.gamificacao.grupo_7.shared.JwtIssuer;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.security.crypto.password.PasswordEncoder;
@@ -24,6 +26,7 @@ public class AlunoService {
     private final AlunoRepository alunoRepository;
     private final AlunoMapper alunoMapper;
     private final PasswordEncoder passwordEncoder;
+    private final JwtIssuer jwtIssuer;
 
     public AlunoResponseDTO criaAluno(AlunoRequestDTO requestDTO){
         if(this.alunoRepository.existsByEmail(requestDTO.email())){
@@ -32,7 +35,7 @@ public class AlunoService {
         var newAluno = alunoMapper.toEntity(requestDTO);
         var savedAluno = this.alunoRepository.save(newAluno);
 
-        return this.alunoMapper.toResponseDTO(savedAluno);
+        return this.comToken(savedAluno);
     }
 
     public AlunoResponseDTO getAlunoById(UUID id){
@@ -75,6 +78,11 @@ public class AlunoService {
             throw new AuthenticationFailedException("Credenciais invalidas");
         }
 
-        return this.alunoMapper.toResponseDTO(aluno);
+        return this.comToken(aluno);
+    }
+
+    /** Cadastro e login respondem com o JWT que o cliente usara nas demais chamadas. */
+    private AlunoResponseDTO comToken(Aluno aluno){
+        return this.alunoMapper.toResponseDTO(aluno).comToken(this.jwtIssuer.emitir(aluno.getId(), aluno.getName(), aluno.getPapel()));
     }
 }
